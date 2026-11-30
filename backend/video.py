@@ -10,9 +10,10 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 WIDTH, HEIGHT = 1080, 1920
 SAMPLE_RATE = 24000
-# 例句逐词拼读稍微放慢语速并拉长词间停顿，避免听起来急促。
+# 例句逐词拼读与单词中文释义稍微放慢语速，避免听起来急促。
 SPELL_SPEED = 0.85
 SPELL_GAP = 0.38
+WORD_ZH_SPEED = 0.9
 FFMPEG = os.environ.get("VIDEO_FFMPEG", "ffmpeg")
 FFPROBE = os.environ.get("VIDEO_FFPROBE", "ffprobe")
 FONT_DIR = Path(os.environ.get("VIDEO_FONT_DIR", "/usr/share/fonts/noto"))
@@ -66,13 +67,47 @@ def card(page, total, output):
     draw.text((540,1655), "vibebooth.cn/apps/vocab", font=font(35), fill="#59668c", anchor="mt")
 
     word, example = page["word"], page["example"]
+    body_center_y = 995
+    max_body_h = 690
     if example < 0:
         blocks = [(word["w"],158,True,False,"#252e63"), (f"[{word['us']}]" if word["us"] else "",47,False,False,"#59668c")]
         blocks.extend((s,53,True,True,"#252e63") for s in word["zh"])
     else:
+        # 例句页顶部展示当前单词与全部中文释义（与单词页一致），内容过多时自动缩小字号防止挤压例句区。
+        box_left, box_right, box_top = 104, 976, 358
+        pad_x, pad_y = 28, 22
+        inner_w = (box_right - box_left) - pad_x * 2
+        title_h = 54
+        meanings = [s for s in word.get("zh") or [] if s]
+        zh_lines = []
+        zh_height = 0
+        for zh_size in range(34, 21, -2):
+            zh_face = font(zh_size, bold=False, cjk=True)
+            line_step = round(zh_size * 1.42)
+            candidate = []
+            for item in meanings:
+                rows = wrapped(draw, item, zh_face, inner_w, cjk=True)
+                candidate.extend((row, zh_face, line_step) for row in rows)
+            total_h = sum(step for _, _, step in candidate)
+            zh_lines, zh_height = candidate, total_h
+            if total_h <= 260:
+                break
+        box_bottom = box_top + pad_y + title_h + (8 + zh_height if zh_lines else 0) + pad_y
+        draw.rounded_rectangle((box_left, box_top, box_right, box_bottom), 24, fill="#f1f4fc", outline="#e2e9f8", width=2)
+        draw.text((box_left + pad_x, box_top + pad_y), word["w"], font=font(40, bold=True, cjk=False), fill="#252e63", anchor="lt")
+        draw.text((box_right - pad_x, box_top + pad_y + 8), f"例句 {example + 1} / 2", font=font(30, bold=False, cjk=True), fill="#59668c", anchor="rt")
+        zh_y = box_top + pad_y + title_h + 6
+        for row, zh_face, step in zh_lines:
+            draw.text((box_left + pad_x, zh_y), row, font=zh_face, fill="#384775", anchor="lt")
+            zh_y += step
+
+        body_top = box_bottom + 48
+        body_bottom = 1605
+        max_body_h = min(740, max(360, body_bottom - body_top))
+        body_center_y = (body_top + body_bottom) / 2
+
         sentence = word["ex"][example]
         blocks = [
-            (f"{word['w']}  ·  例句 {example+1} / 2",38,False,True,"#59668c"),
             (sentence["en"],76,True,False,"#252e63"),
             (f"[{sentence['us']}]" if sentence["us"] else "",39,False,False,"#59668c"),
             (sentence["zh"],53,True,True,"#252e63"),
@@ -89,9 +124,9 @@ def card(page, total, output):
             if rows:
                 lines.append(("",face,color,24))
         height = sum(line[3] for line in lines)
-        if height <= 690 and all(draw.textlength(row,font=face)<=840 for row,face,_,_ in lines):
+        if height <= max_body_h and all(draw.textlength(row,font=face)<=840 for row,face,_,_ in lines):
             break
-    y = 995-height/2
+    y = body_center_y - height/2
     for text,face,color,advance in lines:
         if text:
             draw.text((540,y),text,font=face,fill=color,anchor="mt")
@@ -132,7 +167,8 @@ def render_page():
     chinese,normal,*tokens = page["audio"]
     normal = pcm(normal)
     pause = silence(max(0.3,len(normal)/(2*SAMPLE_RATE)))
-    audio = pcm(chinese)+silence(0.25)+normal+pause
+    zh_speed = WORD_ZH_SPEED if page["example"] < 0 else 1.0
+    audio = pcm(chinese, speed=zh_speed)+silence(0.25)+normal+pause
     if page["example"] >= 0:
         audio += silence(SPELL_GAP).join(pcm(token, speed=SPELL_SPEED) for token in tokens)+pause
     audio += normal+pause

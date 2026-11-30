@@ -55,15 +55,18 @@ export default function WordCard({
       <div className={styles.top}>
         {corner}
         <span className={styles.no}>{word.n}</span>
-        <span className={styles.head}>
-          {ex && (
-            <>
-              {word.w} <span className={styles.headZh}>- {word.zh[0]}</span>
-            </>
-          )}
-        </span>
+        <span className={styles.head}>{ex && word.w}</span>
         {progress && <span className={styles.progress}>{progress}</span>}
       </div>
+      {ex && word.zh.length > 0 && (
+        <div className={styles.headMeanings}>
+          {word.zh.map((z) => (
+            <span key={z} className={styles.headZhItem}>
+              {z}
+            </span>
+          ))}
+        </div>
+      )}
       {ex ? (
         <>
           <div ref={body} className={styles.body}>

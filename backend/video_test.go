@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -558,6 +559,69 @@ func TestVideoBatchSequentialQueue(t *testing.T) {
 		}
 	}
 }
+
+// 验证视频导出单词页会朗读全部中文释义（去掉词性后用中文分号连接）。
+func TestVideoWordReadsAllChineseMeanings(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	store, err := OpenStore(filepath.Join(t.TempDir(), "video.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+
+	var zhTexts []string
+	tts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Text, Voice string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Voice == "zf_001" {
+			zhTexts = append(zhTexts, body.Text)
+		}
+		w.Write([]byte("fake-mp3"))
+	}))
+	defer tts.Close()
+
+	deck := &Deck{Words: []Word{{
+		N:  1,
+		W:  "fair",
+		Zh: []string{"n. 展览会、市集", "a. 公平的、合理的", "adv. 公平地"},
+		Ex: []Example{
+			{En: "That is fair.", Zh: "这很公平。"},
+			{En: "We went to the fair.", Zh: "我们去了市集。"},
+		},
+	}}}
+	speech := newSpeaker(tts.URL, filepath.Join(t.TempDir(), "tts"), deck, Dict{})
+	v := &videoExporter{deck: deck, speech: speech, db: store.db, dir: t.TempDir()}
+	if err = v.initialize(); err != nil {
+		t.Fatal(err)
+	}
+
+	renderer := filepath.Join(t.TempDir(), "fake-renderer.py")
+	script := "import pathlib, sys\nif sys.argv[1] == 'join': pathlib.Path('video.mp4').write_bytes(b'mp4')\n"
+	if err = os.WriteFile(renderer, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VIDEO_RENDERER", renderer)
+
+	rec := httptest.NewRecorder()
+	v.start(rec, httptest.NewRequest(http.MethodPost, "/api/vocab/video", strings.NewReader(`{"from":1,"count":1}`)))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	v.mu.Lock()
+	done := v.done
+	v.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+
+	want := "展览会、市集；公平的、合理的；公平地"
+	if len(zhTexts) == 0 || zhTexts[0] != want {
+		t.Fatalf("expected word page TTS %q, got %v", want, zhTexts)
+	}
+}
+
 
 
 

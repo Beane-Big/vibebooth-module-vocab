@@ -28,8 +28,27 @@
 .progress { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.7; white-space: nowrap; }
 .progressBar { position: absolute; top: 0; left: 0; height: 3px; background: var(--ink); opacity: 0.35; transition: width 0.3s; }
 .footer { display: flex; justify-content: center; }
-.head { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.headZh { font-weight: 400; }
+.head { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 例句页顶部单词的完整中文释义：与单词页展示条数一致，占满卡片宽度自动换行，内容过多时限高滚动，不挤压居中例句。 */
+.headMeanings {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  row-gap: 3px;
+  font-size: clamp(12px, min(2.1cqw, 3.1cqh), 17px);
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--ink) 86%, transparent);
+  max-height: 24cqh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  text-align: left;
+}
+.headZhItem { font-weight: 500; word-break: break-word; }
 
 /* --fit 是放不下时整体缩小的比例（WordCard 里量出来的），平时是 1。 */
 .body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; min-height: 0; }
@@ -46,6 +65,7 @@
 
 /* 横屏（卡片又宽又矮）：字号主要按高度算，词、音标、释义上下排得下；释义行距收紧。 */
 @container (aspect-ratio > 1.6) {
+  .headMeanings { margin-top: 4px; padding: 5px 10px; font-size: clamp(11px, 3.2cqh, 15px); max-height: 22cqh; }
   .body { gap: 6px; }
   .word { font-size: calc(clamp(40px, 21cqh, 160px) * var(--fit, 1)); }
   .ph { font-size: calc(clamp(17px, 6cqh, 44px) * var(--fit, 1)); }

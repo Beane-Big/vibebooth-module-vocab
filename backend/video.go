@@ -722,11 +722,7 @@ func (v *videoExporter) makeVideo(ctx context.Context, job *videoJob, words []*W
 			}
 			page := videoPage{Word: word, Example: example, Index: index + 1, From: job.From}
 			if example < 0 {
-				zh := ""
-				if len(word.Zh) > 0 {
-					zh = posRe.ReplaceAllString(word.Zh[0], "")
-				}
-				if err := normal(&page, zh, word.W); err != nil {
+				if err := normal(&page, plainZhAll(word.Zh), word.W); err != nil {
 					return err
 				}
 			} else {

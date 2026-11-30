@@ -280,5 +280,6 @@ export function stopSpeaking() {
 
 export const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-// 中文释义朗读时去掉词性缩写（“v. 包括、组成” → “包括、组成”）。
-export const plainZh = (zh: string) => zh.replace(/^[a-z]+\.\s*/, "");
+// 中文释义朗读时去掉词性缩写（“v. 包括、组成” → “包括、组成”）；多条释义用中文分号连起来全部朗读。
+export const plainZh = (zh: string) => zh.replace(/^[a-z]+\.\s*/, "").trim();
+export const plainZhAll = (list: string[]) => list.map(plainZh).filter(Boolean).join("；");

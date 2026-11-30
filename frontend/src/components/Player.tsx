@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Settings, Word } from "../api";
-import { canSpeak, clearPrefetch, keepAudioAwake, onSpeechLoading, plainZh, prefetchSpeech, speak, stopSpeaking, wait } from "../speech";
+import { canSpeak, clearPrefetch, keepAudioAwake, onSpeechLoading, plainZhAll, prefetchSpeech, speak, stopSpeaking, wait } from "../speech";
 import ExitButton from "./ExitButton";
 import Icon from "./Icon";
 import { useImmersive } from "./Nav";
@@ -33,12 +33,13 @@ const touch = matchMedia("(pointer: coarse)").matches;
 const portrait = () => matchMedia("(orientation: portrait)").matches;
 
 const enOf = (p: Page) => (p.example >= 0 ? p.word.ex[p.example].en : p.word.w);
-const zhOf = (p: Page) => (p.example >= 0 ? p.word.ex[p.example].zh : plainZh(p.word.zh[0] ?? ""));
+const zhOf = (p: Page) => (p.example >= 0 ? p.word.ex[p.example].zh : plainZhAll(p.word.zh));
 const tokensOf = (en: string) => en.match(/(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:st|nd|rd|th)?|[A-Za-z]+(?:['’-][A-Za-z]+)*/gi) ?? [];
 
-// 中文读完到英文开始之间停多久；拼读时词和词之间停多久（毫秒）。
+// 中文读完到英文开始之间停多久；拼读时词和词之间停多久（毫秒）；单词中文释义朗读倍速。
 const zhGap = 250;
 const spellGap = 180;
+const wordZhRate = 0.9;
 
 // 学习卡片的播放器，卡片撑满播放器的高度。手动模式像翻卡片：卡片跟着手指左右拖、方向键或按钮翻页，每进一页读一遍英文；
 // 自动模式按“中文一遍 → 英文读几遍 → 停顿”一页页往下放（单词默认读两遍英文，例句三遍，第二遍拼读：一个词一个词地读），
@@ -131,7 +132,7 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     const en = enOf(page);
     if (withZh) {
       // 中文正在播放时再在后台预取本页英文，既不抢占中文合成，又能衔接紧随其后的英文朗读。
-      const zhPromise = speak(zhOf(page), "zh-CN", 1);
+      const zhPromise = speak(zhOf(page), "zh-CN", page.example < 0 ? wordZhRate : 1);
       prefetchSpeech(en, accent);
       await zhPromise;
       if (run.current !== id) return 0;

@@ -64,13 +64,24 @@ var wordRe = regexp.MustCompile(`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:st|nd|rd
 // 释义前面的词性缩写，读中文释义时去掉（和前端 speech.ts 的 plainZh 一样）。
 var posRe = regexp.MustCompile(`^[a-z]+\.\s*`)
 
+// plainZhAll 去掉每条释义前面的词性缩写并用中文分号连起来，朗读单词中文释义时全部读出。
+func plainZhAll(list []string) string {
+	parts := make([]string, 0, len(list))
+	for _, item := range list {
+		if s := strings.TrimSpace(posRe.ReplaceAllString(item, "")); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "；")
+}
+
 func newSpeaker(url, dir string, deck *Deck, dict Dict) *speaker {
 	texts := map[string]bool{sampleText: true}
 	zh := map[string]bool{}
 	for _, w := range deck.Words {
 		texts[w.W] = true
-		if len(w.Zh) > 0 {
-			zh[posRe.ReplaceAllString(w.Zh[0], "")] = true
+		if s := plainZhAll(w.Zh); s != "" {
+			zh[s] = true
 		}
 		for _, e := range w.Ex {
 			texts[e.En] = true

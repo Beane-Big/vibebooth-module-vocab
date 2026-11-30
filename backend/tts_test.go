@@ -101,22 +101,32 @@ func TestTTSFailedSentence(t *testing.T) {
 	}
 }
 
-// 中文声音只读释义（去掉词性）和例句翻译；英文声音不读中文，中文声音也不读英文。
+// 中文声音只读释义（去掉词性，多条释义用分号连接全部朗读）和例句翻译；英文声音不读中文，中文声音也不读英文。
 func TestTTSChinese(t *testing.T) {
 	srv, _ := fakeTTS(t)
 	mux := ttsMux(t, srv.URL)
 	deck, _ := LoadDeck(coreDeck)
 	w := deck.Words[0]
-	meaning := posRe.ReplaceAllString(w.Zh[0], "")
-	for _, text := range []string{meaning, w.Ex[0].Zh} {
+	var multi Word
+	for _, item := range deck.Words {
+		if len(item.Zh) > 1 {
+			multi = item
+			break
+		}
+	}
+	if len(multi.Zh) < 2 {
+		t.Fatal("expected at least one multi-meaning word in core deck")
+	}
+	for _, text := range []string{plainZhAll(w.Zh), plainZhAll(multi.Zh), w.Ex[0].Zh} {
 		if rec := getTTS(mux, "zf_001", text); rec.Code != 200 {
 			t.Fatalf("%q: %d", text, rec.Code)
 		}
 	}
 	for _, c := range []struct{ voice, text string }{
-		{"zf_001", w.Zh[0]},      // 带词性的原文不读
-		{"zf_001", w.W},          // 中文声音不读英文
-		{"af_heart", w.Ex[0].Zh}, // 英文声音不读中文
+		{"zf_001", w.Zh[0]},                                  // 带词性的原文不读
+		{"zf_001", posRe.ReplaceAllString(multi.Zh[0], "")},  // 多释义单词只读第一条时应被拒绝
+		{"zf_001", w.W},                                      // 中文声音不读英文
+		{"af_heart", w.Ex[0].Zh},                             // 英文声音不读中文
 		{"zf_001", "随便一句话"},
 	} {
 		if rec := getTTS(mux, c.voice, c.text); rec.Code != 400 {
