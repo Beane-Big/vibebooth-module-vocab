@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, request } from "../api";
 import { can, getMe } from "../platform";
+import Icon from "../components/Icon";
 import Sheet from "../components/Sheet";
 import VideoAssets from "./VideoAssets";
 import styles from "./pages.module.css";
@@ -85,7 +86,7 @@ function isTaskValid(task: DraftTask, total: number): boolean {
 export default function VideoExport() {
   const [allowed, setAllowed] = useState<boolean>();
   const [data, setData] = useState<State>();
-  const [tab, setTab] = useState<Tab>("create");
+  const [tab, setTab] = useState<Tab>("list");
   const nextRowKey = useRef(2);
   const [tasks, setTasks] = useState<DraftTask[]>(() => [
     { key: 1, from: 1, count: defaultCount, name: "", appendRange: false },
@@ -96,6 +97,8 @@ export default function VideoExport() {
   const [deleting, setDeleting] = useState<number>();
   const [confirmDelete, setConfirmDelete] = useState<Job>();
   const [copied, setCopied] = useState<number>();
+  const [downloaded, setDownloaded] = useState<Record<number, boolean>>({});
+  const downloadTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
   const [assetBusy, setAssetBusy] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<number>();
@@ -107,7 +110,10 @@ export default function VideoExport() {
     getMe(true).then(me => {
       if (mounted.current) setAllowed(!me.all && can(me, "video-export"));
     }).catch(err => { if (mounted.current) setError(errorText(err)); });
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      for (const timer of Object.values(downloadTimers.current)) clearTimeout(timer);
+    };
   }, []);
 
   function draftSignature(value: State): string {
@@ -262,6 +268,21 @@ export default function VideoExport() {
     }
   }
 
+  function markDownloaded(id: number) {
+    if (downloadTimers.current[id]) clearTimeout(downloadTimers.current[id]);
+    setDownloaded(current => ({ ...current, [id]: true }));
+    downloadTimers.current[id] = setTimeout(() => {
+      delete downloadTimers.current[id];
+      if (mounted.current) {
+        setDownloaded(current => {
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+      }
+    }, 2500);
+  }
+
   if (!allowed || !data) return <main className="content">{error ? <p className="error">{error}</p> : <p className="muted">{allowed === false ? "没有视频导出权限" : "加载中…"}</p>}</main>;
   const jobs = data.jobs ?? [];
   const maxBatch = data.maxBatch || defaultMaxBatch;
@@ -278,8 +299,8 @@ export default function VideoExport() {
   return (
     <main className={`content stack ${videoStyles.wide}`}>
       <div className={`${styles.tabs} ${styles.full}`} role="tablist">
-        <button type="button" role="tab" aria-selected={tab === "create"} className={tab === "create" ? styles.on : ""} onClick={() => setTab("create")}>制作视频</button>
         <button type="button" role="tab" aria-selected={tab === "list"} className={tab === "list" ? styles.on : ""} onClick={() => setTab("list")}>视频列表<span className={styles.count}>{jobs.length}</span></button>
+        <button type="button" role="tab" aria-selected={tab === "create"} className={tab === "create" ? styles.on : ""} onClick={() => setTab("create")}>制作视频</button>
       </div>
 
       {tab === "create" ? (
@@ -438,7 +459,15 @@ export default function VideoExport() {
                             )}
                             {job.state === "ready" && <>
                               <button type="button" className={videoStyles.act} onClick={() => setPreview(job.id)}>预览</button>
-                              <a className={videoStyles.actPrimary} href={file(job.id) + "&download=1"} download={label + ".mp4"}>下载</a>
+                              <a
+                                className={`${videoStyles.actPrimary} ${downloaded[job.id] ? videoStyles.actDone : ""}`}
+                                href={file(job.id) + "&download=1"}
+                                download={label + ".mp4"}
+                                onClick={() => markDownloaded(job.id)}
+                              >
+                                <Icon name={downloaded[job.id] ? "check" : "download"} size={14} />
+                                <span>{downloaded[job.id] ? "已触发" : "下载"}</span>
+                              </a>
                               {job.chapters && job.chapters.length > 0 && (
                                 <button type="button" className={videoStyles.act} onClick={() => void copyChapters(job)}>{copied === job.id ? "已复制" : "章节"}</button>
                               )}

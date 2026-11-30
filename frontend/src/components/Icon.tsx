@@ -31,6 +31,7 @@ const paths = {
   hash: "M5 9h15M4 15h15M10 4L8 20M16 4l-2 16",
   layers: "M12 3.5l-9 5 9 5 9-5zM3 12.5l9 5 9-5M3 16.5l9 5 9-5",
   trophy: "M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20.5h7M10 17h4v3.5h-4z",
+  download: "M12 4v11m0 0l-4-4m4 4l4-4M4.5 18.5h15",
 };
 
 export type IconName = keyof typeof paths;

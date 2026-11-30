@@ -66,6 +66,7 @@ main.wide {
 .actDanger {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 5px 10px;
   font-size: 13px;
   font-weight: 600;
@@ -84,6 +85,11 @@ main.wide {
 .actPrimary {
   background: var(--accent);
   color: #fff;
+  transition: background-color 0.2s ease, transform 0.15s ease;
+}
+
+.actDone {
+  background: var(--success);
 }
 
 .actDanger {
