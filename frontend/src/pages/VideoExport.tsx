@@ -7,48 +7,27 @@ import styles from "./pages.module.css";
 import videoStyles from "./VideoExport.module.css";
 
 const base = "/api/vocab/video";
-const countKey = "vocab.videoCount";
-const nameKey = "vocab.videoName";
-const appendRangeKey = "vocab.videoAppendRange";
 const defaultMaxBatch = 10;
+const defaultCount = 20;
 
 type Tab = "create" | "list";
 type Chapter = { start: number; end: number; title: string };
+type Defaults = { count: number; name: string; appendRange: boolean };
 type Job = {
   id: number; state: "queued" | "running" | "ready" | "expired" | "failed" | "canceled";
   from: number; count: number; name?: string; chapters?: Chapter[]; done: number; total: number;
   createdAt: string; expiresAt?: string; retry: boolean;
 };
-type State = { next: number; total: number; completed: boolean; jobs: Job[] | null; maxBatch?: number };
+type State = { next: number; total: number; completed: boolean; jobs: Job[] | null; maxBatch?: number; defaults?: Defaults };
 type DraftTask = { key: number; from: number; count: number; name: string; appendRange: boolean };
 
-function loadCount(): number {
-  try {
-    const value = Number(localStorage.getItem(countKey));
-    if (Number.isInteger(value) && value >= 1) return value;
-  } catch { /* ignore */ }
-  return 20;
-}
-
-function saveCount(value: number) {
-  if (!Number.isInteger(value) || value < 1) return;
-  try { localStorage.setItem(countKey, String(value)); } catch { /* ignore */ }
-}
-
-function loadName(): string {
-  try { return localStorage.getItem(nameKey) ?? ""; } catch { return ""; }
-}
-
-function saveName(value: string) {
-  try { localStorage.setItem(nameKey, value); } catch { /* ignore */ }
-}
-
-function loadAppendRange(): boolean {
-  try { return localStorage.getItem(appendRangeKey) === "1"; } catch { return false; }
-}
-
-function saveAppendRange(value: boolean) {
-  try { localStorage.setItem(appendRangeKey, value ? "1" : "0"); } catch { /* ignore */ }
+function defaultsOf(value?: State): Defaults {
+  const d = value?.defaults;
+  return {
+    count: d && Number.isInteger(d.count) && d.count >= 1 ? d.count : defaultCount,
+    name: d?.name ?? "",
+    appendRange: Boolean(d?.appendRange),
+  };
 }
 
 function parseIntInput(raw: string): number {
@@ -109,7 +88,7 @@ export default function VideoExport() {
   const [tab, setTab] = useState<Tab>("create");
   const nextRowKey = useRef(2);
   const [tasks, setTasks] = useState<DraftTask[]>(() => [
-    { key: 1, from: 1, count: loadCount(), name: loadName(), appendRange: loadAppendRange() },
+    { key: 1, from: 1, count: defaultCount, name: "", appendRange: false },
   ]);
   const dirty = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -120,7 +99,7 @@ export default function VideoExport() {
   const [assetBusy, setAssetBusy] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<number>();
-  const previousAnchor = useRef<number | undefined>(undefined);
+  const previousAnchor = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -131,23 +110,30 @@ export default function VideoExport() {
     return () => { mounted.current = false; };
   }, []);
 
+  function draftSignature(value: State): string {
+    const startFrom = defaultStartFrom(value);
+    const d = defaultsOf(value);
+    return `${startFrom}|${d.count}|${d.name}|${d.appendRange ? 1 : 0}`;
+  }
+
   function resetDraft(value: State) {
     const startFrom = defaultStartFrom(value);
-    const defaultCount = Math.min(loadCount(), value.total - startFrom + 1);
+    const d = defaultsOf(value);
+    const clampedCount = Math.min(d.count, value.total - startFrom + 1);
     setTasks([{
       key: nextRowKey.current++,
       from: startFrom,
-      count: Math.max(1, defaultCount),
-      name: loadName(),
-      appendRange: loadAppendRange(),
+      count: Math.max(1, clampedCount),
+      name: d.name,
+      appendRange: d.appendRange,
     }]);
     dirty.current = false;
-    previousAnchor.current = startFrom;
+    previousAnchor.current = draftSignature(value);
   }
 
   function apply(value: State) {
-    const anchor = defaultStartFrom(value);
-    if (!dirty.current && previousAnchor.current !== anchor) {
+    const sig = draftSignature(value);
+    if (!dirty.current && previousAnchor.current !== sig) {
       resetDraft(value);
     }
     setData(value);
@@ -172,16 +158,7 @@ export default function VideoExport() {
 
   function updateTask(key: number, patch: Partial<Omit<DraftTask, "key">>) {
     dirty.current = true;
-    setTasks(current => current.map((task, idx) => {
-      if (task.key !== key) return task;
-      const updated = { ...task, ...patch };
-      if (idx === 0) {
-        if (patch.count !== undefined) saveCount(patch.count);
-        if (patch.name !== undefined) saveName(patch.name);
-        if (patch.appendRange !== undefined) saveAppendRange(patch.appendRange);
-      }
-      return updated;
-    }));
+    setTasks(current => current.map(task => (task.key === key ? { ...task, ...patch } : task)));
   }
 
   function addTask() {
@@ -192,7 +169,7 @@ export default function VideoExport() {
     const last = tasks[tasks.length - 1];
     const nextFromRaw = last.from >= 1 && last.count >= 1 ? last.from + last.count : defaultStartFrom(data);
     const nextFrom = Math.min(data.total, Math.max(1, nextFromRaw));
-    const baseCount = last.count >= 1 ? last.count : loadCount();
+    const baseCount = last.count >= 1 ? last.count : defaultsOf(data).count;
     const nextCount = Math.max(1, Math.min(baseCount, data.total - nextFrom + 1));
     dirty.current = true;
     setTasks(current => [
@@ -219,12 +196,6 @@ export default function VideoExport() {
       if (retryID) {
         await request<Job>(base, { method: "POST", body: JSON.stringify({ retryID }) });
       } else {
-        const last = tasks[tasks.length - 1];
-        if (last) {
-          saveCount(last.count);
-          saveName(last.name);
-          saveAppendRange(last.appendRange);
-        }
         await request(base, {
           method: "POST",
           body: JSON.stringify({

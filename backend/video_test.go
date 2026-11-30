@@ -622,6 +622,128 @@ func TestVideoWordReadsAllChineseMeanings(t *testing.T) {
 	}
 }
 
+// 验证制作视频默认词数、名称和是否拼接词序号范围会按最后一次新建任务同步到后端、重启恢复，且兼容无 Defaults 的老数据。
+func TestVideoDefaultsSync(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	store, err := OpenStore(filepath.Join(t.TempDir(), "video.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+
+	words := make([]Word, 40)
+	for i := range words {
+		words[i] = Word{
+			N:  i + 1,
+			W:  "apple",
+			Zh: []string{"n. 苹果"},
+			Ex: []Example{
+				{En: "Eat an apple.", Zh: "吃一个苹果。"},
+				{En: "The apple is red.", Zh: "这个苹果是红的。"},
+			},
+		}
+	}
+	deck := &Deck{Words: words}
+	tts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("fake-mp3"))
+	}))
+	defer tts.Close()
+	speech := newSpeaker(tts.URL, filepath.Join(t.TempDir(), "tts"), deck, Dict{})
+	dir := t.TempDir()
+	v := &videoExporter{deck: deck, speech: speech, db: store.db, dir: dir}
+	if err = v.initialize(); err != nil {
+		t.Fatal(err)
+	}
+
+	readState := func(exp *videoExporter) videoState {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		exp.status(rec, httptest.NewRequest(http.MethodGet, "/api/vocab/video", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status: %d %s", rec.Code, rec.Body)
+		}
+		var st videoState
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	// 初始默认值：词数 20，名称空，不拼接范围。
+	if got := readState(v).Defaults; got != (videoDefaults{Count: defaultVideoCount}) {
+		t.Fatalf("initial defaults: got %+v", got)
+	}
+
+	renderer := filepath.Join(t.TempDir(), "fake-renderer.py")
+	script := "import pathlib, sys\nif sys.argv[1] == 'join': pathlib.Path('video.mp4').write_bytes(b'mp4')\n"
+	if err = os.WriteFile(renderer, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VIDEO_RENDERER", renderer)
+
+	waitDone := func() {
+		v.mu.Lock()
+		done := v.done
+		v.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+	}
+
+	// 批量提交：默认值应取最后一条任务的词数、原始名称（不含自动拼接的范围）和 appendRange。
+	batchBody := `{"items":[
+		{"from":1,"count":5,"name":"第一批","appendRange":false},
+		{"from":6,"count":8,"name":"高频词","appendRange":true}
+	]}`
+	rec := httptest.NewRecorder()
+	v.start(rec, httptest.NewRequest(http.MethodPost, "/api/vocab/video", strings.NewReader(batchBody)))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("batch start: %d %s", rec.Code, rec.Body)
+	}
+	waitDone()
+
+	wantDefaults := videoDefaults{Count: 8, Name: "高频词", AppendRange: true}
+	if got := readState(v).Defaults; got != wantDefaults {
+		t.Fatalf("after batch: want %+v, got %+v", wantDefaults, got)
+	}
+
+	// 重做较早的 5 词任务，不应覆盖最后一次新建任务的默认值。
+	retryRec := httptest.NewRecorder()
+	v.start(retryRec, httptest.NewRequest(http.MethodPost, "/api/vocab/video", strings.NewReader(`{"retryID":1}`)))
+	if retryRec.Code != http.StatusAccepted {
+		t.Fatalf("retry start: %d %s", retryRec.Code, retryRec.Body)
+	}
+	waitDone()
+	if got := readState(v).Defaults; got != wantDefaults {
+		t.Fatalf("after retry: want %+v, got %+v", wantDefaults, got)
+	}
+
+	// 重启后从 SQLite 恢复默认值。
+	restored := &videoExporter{deck: deck, speech: speech, db: store.db, dir: dir}
+	if err = restored.initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readState(restored).Defaults; got != wantDefaults {
+		t.Fatalf("after restart: want %+v, got %+v", wantDefaults, got)
+	}
+
+	// 兼容老数据：库中仅有旧版 JSON（无 Defaults 字段）时，从最近一条非重做任务反推。
+	legacy := `{"Next":14,"Completed":false,"Jobs":[{"job":{"state":"ready","id":2,"from":6,"count":8,"name":"高频词-6-13","retry":false},"words":[]}]}`
+	if _, err = store.db.Exec("UPDATE video_exports SET data=? WHERE id=1", legacy); err != nil {
+		t.Fatal(err)
+	}
+	migrated := &videoExporter{deck: deck, speech: speech, db: store.db, dir: dir}
+	if err = migrated.initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readState(migrated).Defaults; got != wantDefaults {
+		t.Fatalf("legacy migration: want %+v, got %+v", wantDefaults, got)
+	}
+}
+
+
 
 
 

@@ -24,7 +24,14 @@ import (
 const (
 	videoPermission   = "video-export"
 	maxVideoBatchJobs = 10
+	defaultVideoCount = 20
 )
+
+type videoDefaults struct {
+	Count       int    `json:"count"`
+	Name        string `json:"name"`
+	AppendRange bool   `json:"appendRange"`
+}
 
 type videoStatus struct {
 	State string `json:"state"`
@@ -59,11 +66,12 @@ type savedVideoJob struct {
 }
 
 type videoState struct {
-	Next      int         `json:"next"`
-	Completed bool        `json:"completed"`
-	Jobs      []*videoJob `json:"jobs"`
-	Total     int         `json:"total"`
-	MaxBatch  int         `json:"maxBatch"`
+	Next      int           `json:"next"`
+	Completed bool          `json:"completed"`
+	Jobs      []*videoJob   `json:"jobs"`
+	Total     int           `json:"total"`
+	MaxBatch  int           `json:"maxBatch"`
+	Defaults  videoDefaults `json:"defaults"`
 }
 
 type videoPage struct {
@@ -86,6 +94,7 @@ type videoExporter struct {
 	done      chan struct{}
 	next      int
 	completed bool
+	defaults  videoDefaults
 	jobs      []*videoJob
 	assets    map[string]*videoAsset
 	assetBusy bool
@@ -102,6 +111,7 @@ func (v *videoExporter) initialize() error {
 	var data string
 	err := v.db.QueryRow("SELECT data FROM video_exports WHERE id=1").Scan(&data)
 	v.next = 1
+	v.defaults = videoDefaults{Count: defaultVideoCount}
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
@@ -109,6 +119,7 @@ func (v *videoExporter) initialize() error {
 		var saved struct {
 			Next      int
 			Completed bool
+			Defaults  videoDefaults
 			Jobs      []savedVideoJob
 		}
 		if err = json.Unmarshal([]byte(data), &saved); err != nil {
@@ -124,6 +135,24 @@ func (v *videoExporter) initialize() error {
 				job.State = "failed"
 			}
 			v.jobs = append(v.jobs, job)
+		}
+		if saved.Defaults.Count >= 1 {
+			v.defaults = saved.Defaults
+		} else {
+			// 兼容老数据：未保存 Defaults 时从最近一条非重做任务反推默认词数、名称和是否拼接范围。
+			for _, job := range v.jobs {
+				if !job.Retry && job.Count >= 1 {
+					baseName := job.Name
+					appendRange := false
+					suffix := fmt.Sprintf("-%d-%d", job.From, job.From+job.Count-1)
+					if baseName != "" && strings.HasSuffix(baseName, suffix) && len(baseName) > len(suffix) {
+						baseName = strings.TrimSuffix(baseName, suffix)
+						appendRange = true
+					}
+					v.defaults = videoDefaults{Count: job.Count, Name: baseName, AppendRange: appendRange}
+					break
+				}
+			}
 		}
 	}
 	// 崩溃可能发生在建目录后、写记录前，启动时清理这些没有历史关联的目录。
@@ -167,8 +196,9 @@ func (v *videoExporter) saveLocked() error {
 	saved := struct {
 		Next      int
 		Completed bool
+		Defaults  videoDefaults
 		Jobs      []savedVideoJob
-	}{Next: v.next, Completed: v.completed}
+	}{Next: v.next, Completed: v.completed, Defaults: v.defaults}
 	for _, job := range v.jobs {
 		saved.Jobs = append(saved.Jobs, savedVideoJob{*job, job.Words})
 	}
@@ -311,11 +341,13 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type preparedTask struct {
-		from  int
-		count int
-		name  string
-		retry bool
-		words []*Word
+		from        int
+		count       int
+		name        string
+		baseName    string
+		appendRange bool
+		retry       bool
+		words       []*Word
 	}
 	var specs []preparedTask
 	batchMode := in.Items != nil
@@ -342,11 +374,12 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			name := sanitizeVideoName(item.Name)
+			baseName := sanitizeVideoName(item.Name)
+			name := baseName
 			if name != "" && item.AppendRange {
 				name = fmt.Sprintf("%s-%d-%d", name, item.From, item.From+item.Count-1)
 			}
-			specs = append(specs, preparedTask{from: item.From, count: item.Count, name: name, words: words})
+			specs = append(specs, preparedTask{from: item.From, count: item.Count, name: name, baseName: baseName, appendRange: item.AppendRange, words: words})
 		}
 	} else {
 		if v.activeCountLocked()+1 > maxVideoBatchJobs {
@@ -354,7 +387,8 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var words []*Word
-		var name string
+		var name, baseName string
+		appendRange := false
 		if in.RetryID != 0 {
 			for _, job := range v.jobs {
 				if job.ID == in.RetryID {
@@ -376,8 +410,10 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			words = v.deck.Range(in.From, in.Count)
-			name = sanitizeVideoName(in.Name)
-			if name != "" && in.AppendRange {
+			baseName = sanitizeVideoName(in.Name)
+			appendRange = in.AppendRange
+			name = baseName
+			if name != "" && appendRange {
 				name = fmt.Sprintf("%s-%d-%d", name, in.From, in.From+in.Count-1)
 			}
 		}
@@ -387,7 +423,7 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		specs = append(specs, preparedTask{from: in.From, count: in.Count, name: name, retry: in.RetryID != 0, words: words})
+		specs = append(specs, preparedTask{from: in.From, count: in.Count, name: name, baseName: baseName, appendRange: appendRange, retry: in.RetryID != 0, words: words})
 	}
 
 	nextID := int64(1)
@@ -412,6 +448,7 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 		created = append(created, job)
 	}
 	oldJobs := v.jobs
+	oldDefaults := v.defaults
 	// 新建任务按 ID 倒序放在最前面，保持历史列表始终最新在前。
 	prepended := make([]*videoJob, 0, len(created)+len(v.jobs))
 	for i := len(created) - 1; i >= 0; i-- {
@@ -419,17 +456,27 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 	}
 	prepended = append(prepended, v.jobs...)
 	v.jobs = prepended
+	// 同步最后一次新建任务的默认配置（词数、名称、是否拼接序号范围），重做旧任务不覆盖默认值。
+	if last := specs[len(specs)-1]; !last.retry {
+		v.defaults = videoDefaults{
+			Count:       last.count,
+			Name:        last.baseName,
+			AppendRange: last.appendRange,
+		}
+	}
 
 	if !v.running {
 		first := v.nextQueuedLocked()
 		if err := v.prepareJobDirLocked(first); err != nil {
 			v.jobs = oldJobs
+			v.defaults = oldDefaults
 			fail(w, err)
 			return
 		}
 		first.State = "running"
 		if err := v.saveLocked(); err != nil {
 			v.jobs = oldJobs
+			v.defaults = oldDefaults
 			os.RemoveAll(first.dir)
 			fail(w, err)
 			return
@@ -444,6 +491,7 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 	} else {
 		if err := v.saveLocked(); err != nil {
 			v.jobs = oldJobs
+			v.defaults = oldDefaults
 			fail(w, err)
 			return
 		}
@@ -544,7 +592,7 @@ func (v *videoExporter) status(w http.ResponseWriter, r *http.Request) {
 	defer v.mu.Unlock()
 	v.cleanupLocked(time.Now())
 	// 在锁内编码，避免后台渲染进度更新时读取到不一致的数据。
-	writeJSON(w, http.StatusOK, videoState{v.next, v.completed, v.jobs, len(v.deck.Words), maxVideoBatchJobs})
+	writeJSON(w, http.StatusOK, videoState{v.next, v.completed, v.jobs, len(v.deck.Words), maxVideoBatchJobs, v.defaults})
 }
 
 func (v *videoExporter) download(w http.ResponseWriter, r *http.Request) {
