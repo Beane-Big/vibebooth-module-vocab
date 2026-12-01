@@ -376,10 +376,18 @@ def qa_check(text: str, duration_ms: int, raw_active_rms: float) -> str | None:
 
 def load_qwen3_tts(model_id: str, device: str):
     import torch
+    import transformers
     from qwen_tts import Qwen3TTSModel
+
+    transformers.logging.set_verbosity_error()
 
     if device.startswith("cuda") and not torch.cuda.is_available():
         raise SystemExit("未检测到可用的 CUDA GPU。请在带 NVIDIA GPU 的机器上运行，或显式传入 --device。")
+
+    if device.startswith("cuda"):
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.set_float32_matmul_precision("high")
 
     if device.startswith("cuda") and torch.cuda.is_bf16_supported():
         dtype = torch.bfloat16
@@ -413,6 +421,7 @@ def synth_batch(
     subtalker_temperature: float = 0.55,
     repetition_penalty: float = 1.05,
 ):
+    import numpy as np
     import torch
 
     if seed is not None:
@@ -422,8 +431,8 @@ def synth_batch(
 
     n = len(texts)
     max_len = max(len(t) for t in texts)
-    # 12.5 Hz tokenizer：1 秒 ≈ 12.5 tokens；给足够余量但防止偶发死循环卡死整批。
-    max_new_tokens = min(1024, max(160, max_len * 18))
+    # 12.5 Hz tokenizer：1 个汉字约 0.28s ≈ 3.5 tokens；留足 3 倍余量，同时防止偶发不吐 EOS 拖死整批与拉爆显存。
+    max_new_tokens = min(768, max(72, int(max_len * 9 + 36)))
 
     call_kwargs = {
         "text": texts,
@@ -440,7 +449,9 @@ def synth_batch(
 
     with torch.inference_mode():
         wavs, sr = model.generate_custom_voice(**call_kwargs)
-    return wavs, int(sr)
+    cpu_wavs = [np.asarray(w, dtype=np.float32) for w in wavs]
+    del wavs
+    return cpu_wavs, int(sr)
 
 
 def process_waveform(wav, sr: int, text: str, bitrate: int) -> tuple[bytes, int, str | None]:
@@ -559,75 +570,97 @@ def run_build(args: argparse.Namespace, all_texts: list[str]) -> int:
     todo.sort(key=len)
 
     model = load_qwen3_tts(args.model, args.device)
+    import concurrent.futures
+    import torch
+
     try:
         from tqdm import tqdm
     except ImportError:
         tqdm = None
 
     anomalies: list[tuple[str, str, str]] = []
+    retries_total = 0
     t_start = time.monotonic()
     done = 0
+    batch_idx = 0
     bs = max(1, args.batch_size)
+    is_cuda = args.device.startswith("cuda") and torch.cuda.is_available()
+    vram_guard_bytes = int(args.empty_cache_gb * (1024**3))
     pbar = tqdm(total=len(todo), unit="句", dynamic_ncols=True) if tqdm else None
 
-    try:
-        for offset in range(0, len(todo), bs):
-            batch = todo[offset : offset + bs]
-            gen_opts = {
-                "temperature": args.temperature,
-                "top_p": args.top_p,
-                "subtalker_temperature": args.subtalker_temperature,
-                "repetition_penalty": args.repetition_penalty,
-            }
-            try:
-                wavs, sr = synth_batch(model, batch, args.speaker, args.instruct, seed=args.seed + offset, **gen_opts)
-            except RuntimeError as e:
-                # 若整批 OOM 或异常，降级为逐条合成，避免中断大任务。
-                print(f"\n批次 {offset} 推理异常（{e}），降级逐条重试…", file=sys.stderr, flush=True)
-                wavs = []
-                sr = 24000
-                for j, item in enumerate(batch):
-                    w1, sr = synth_batch(model, [item], args.speaker, args.instruct, seed=args.seed + offset + j, **gen_opts)
-                    wavs.append(w1[0])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+        try:
+            for offset in range(0, len(todo), bs):
+                batch_idx += 1
+                batch = todo[offset : offset + bs]
+                gen_opts = {
+                    "temperature": args.temperature,
+                    "top_p": args.top_p,
+                    "subtalker_temperature": args.subtalker_temperature,
+                    "repetition_penalty": args.repetition_penalty,
+                }
+                try:
+                    wavs, sr = synth_batch(model, batch, args.speaker, args.instruct, seed=args.seed + offset, **gen_opts)
+                except RuntimeError as e:
+                    # 若整批 OOM 或异常，清显存后降级逐条合成，避免中断大任务。
+                    if is_cuda:
+                        torch.cuda.empty_cache()
+                    print(f"\n批次 {offset} 推理异常（{e}），降级逐条重试…", file=sys.stderr, flush=True)
+                    wavs = []
+                    sr = 24000
+                    for j, item in enumerate(batch):
+                        w1, sr = synth_batch(model, [item], args.speaker, args.instruct, seed=args.seed + offset + j, **gen_opts)
+                        wavs.append(w1[0])
 
-            rows_to_write: list[tuple[str, str, bytes, int]] = []
-            for j, text in enumerate(batch):
-                h = text_hash(text)
-                mp3, dur_ms, issue = process_waveform(wavs[j], sr, text, args.bitrate)
+                # 防止 Windows WDDM 显存碎片累积顶满 8GB 后悄悄溢出到系统共享内存（会导致速度暴跌 5~10 倍）。
+                if is_cuda and (batch_idx % 4 == 0 or torch.cuda.memory_reserved() >= vram_guard_bytes):
+                    torch.cuda.empty_cache()
 
-                # QA 异常自动单条换 seed 重试
-                attempt = 0
-                while issue and attempt < args.retries:
-                    attempt += 1
-                    retry_seed = args.seed + offset * 17 + j * 31 + attempt * 1009
-                    w_retry, sr_retry = synth_batch(model, [text], args.speaker, args.instruct, seed=retry_seed, **gen_opts)
-                    mp3_r, dur_r, issue_r = process_waveform(w_retry[0], sr_retry, text, args.bitrate)
-                    if not issue_r or (len(mp3_r) > 0 and len(mp3) == 0):
-                        mp3, dur_ms, issue = mp3_r, dur_r, issue_r
-                    if not issue:
-                        break
+                # 多线程并行做响度归一化与 ffmpeg MP3 编码，缩短 CPU 等待。
+                processed = list(pool.map(lambda pair: process_waveform(pair[0], sr, pair[1], args.bitrate), zip(wavs, batch)))
 
-                if issue:
-                    anomalies.append((h, issue, text))
-                if mp3:
-                    rows_to_write.append((h, text, mp3, dur_ms))
+                rows_to_write: list[tuple[str, str, bytes, int]] = []
+                for j, text in enumerate(batch):
+                    h = text_hash(text)
+                    mp3, dur_ms, issue = processed[j]
 
-            conn.executemany(
-                "INSERT OR REPLACE INTO audio(hash, text, mp3, duration_ms) VALUES (?, ?, ?, ?)",
-                rows_to_write,
-            )
-            conn.commit()
-            done += len(batch)
+                    # QA 异常自动单条换 seed 重试
+                    attempt = 0
+                    while issue and attempt < args.retries:
+                        attempt += 1
+                        retries_total += 1
+                        retry_seed = args.seed + offset * 17 + j * 31 + attempt * 1009
+                        w_retry, sr_retry = synth_batch(model, [text], args.speaker, args.instruct, seed=retry_seed, **gen_opts)
+                        mp3_r, dur_r, issue_r = process_waveform(w_retry[0], sr_retry, text, args.bitrate)
+                        if not issue_r or (len(mp3_r) > 0 and len(mp3) == 0):
+                            mp3, dur_ms, issue = mp3_r, dur_r, issue_r
+                        if not issue:
+                            break
+
+                    if issue:
+                        anomalies.append((h, issue, text))
+                    if mp3:
+                        rows_to_write.append((h, text, mp3, dur_ms))
+
+                conn.executemany(
+                    "INSERT OR REPLACE INTO audio(hash, text, mp3, duration_ms) VALUES (?, ?, ?, ?)",
+                    rows_to_write,
+                )
+                conn.commit()
+                done += len(batch)
+                if pbar is not None:
+                    pbar.update(len(batch))
+                    if is_cuda:
+                        vram_gb = torch.cuda.memory_reserved() / (1024**3)
+                        pbar.set_postfix(vram=f"{vram_gb:.1f}G", retry=retries_total, anom=len(anomalies), refresh=False)
+                elif done % max(bs * 10, 50) == 0 or done == len(todo):
+                    dt = time.monotonic() - t_start
+                    speed = done / max(dt, 1e-3)
+                    eta = (len(todo) - done) / max(speed, 1e-3)
+                    print(f"进度：{done}/{len(todo)} ({done * 100 / len(todo):.1f}%) | {speed:.2f} 句/秒 | 剩余约 {eta / 60:.1f} 分钟 | 重试 {retries_total} | 异常 {len(anomalies)}", flush=True)
+        finally:
             if pbar is not None:
-                pbar.update(len(batch))
-            elif done % max(bs * 10, 50) == 0 or done == len(todo):
-                dt = time.monotonic() - t_start
-                speed = done / max(dt, 1e-3)
-                eta = (len(todo) - done) / max(speed, 1e-3)
-                print(f"进度：{done}/{len(todo)} ({done * 100 / len(todo):.1f}%) | {speed:.2f} 句/秒 | 剩余约 {eta / 60:.1f} 分钟 | 异常 {len(anomalies)}", flush=True)
-    finally:
-        if pbar is not None:
-            pbar.close()
+                pbar.close()
 
     if anomalies:
         anom_path = Path(args.anomalies)
@@ -679,7 +712,8 @@ def main() -> int:
     p.add_argument("--subtalker-temperature", type=float, default=0.55, help="声学细节采样温度（默认 0.55，降低戏剧化起伏）")
     p.add_argument("--repetition-penalty", type=float, default=1.05, help="重复惩罚（默认 1.05）")
     p.add_argument("--device", default="cuda:0", help="推理设备（默认 cuda:0）")
-    p.add_argument("--batch-size", type=int, default=8, help="批大小（16GB 显存建议 8~16，8GB 建议 4）")
+    p.add_argument("--batch-size", type=int, default=8, help="批大小（16GB 显存建议 8~16，8GB 建议 2）")
+    p.add_argument("--empty-cache-gb", type=float, default=6.0, help="CUDA 预留显存达到该阈值（GB）时自动清理碎片，防 Windows 溢出到共享内存")
     p.add_argument("--bitrate", type=int, default=96, help="MP3 恒定码率 kbps（默认 96）")
     p.add_argument("--retries", type=int, default=3, help="QA 异常时的最大单条重试次数")
     p.add_argument("--seed", type=int, default=2026, help="基础随机种子")
