@@ -407,7 +407,27 @@ def load_qwen3_tts(model_id: str, device: str):
             kwargs["attn_implementation"] = "sdpa"
 
     print(f"加载模型 {model_id} (device={device}, dtype={dtype}, attn={kwargs.get('attn_implementation', 'default')})…", flush=True)
-    return Qwen3TTSModel.from_pretrained(model_id, **kwargs)
+    model = Qwen3TTSModel.from_pretrained(model_id, **kwargs)
+
+    # 声码器 speech_tokenizer.decode 一次性把整个 batch 拼成大张量做 Conv1d 上采样，长句在 8GB 显卡上极易 OOM；
+    # 改为逐条解码（耗时几乎为 0，且消除 batch 内 padding），可省下 2~3 GB 峰值显存，让大 batch 稳定跑到最后。
+    tok = getattr(getattr(model, "model", None), "speech_tokenizer", None)
+    if tok is not None and hasattr(tok, "decode"):
+        orig_decode = tok.decode
+
+        def _decode_one_by_one(inputs, *a, **kw):
+            if isinstance(inputs, (list, tuple)) and len(inputs) > 1:
+                all_wavs = []
+                fs = 24000
+                for item in inputs:
+                    w, fs = orig_decode([item], *a, **kw)
+                    all_wavs.extend(w)
+                return all_wavs, fs
+            return orig_decode(inputs, *a, **kw)
+
+        tok.decode = _decode_one_by_one
+
+    return model
 
 
 def synth_batch(
@@ -602,9 +622,12 @@ def run_build(args: argparse.Namespace, all_texts: list[str]) -> int:
                 try:
                     wavs, sr = synth_batch(model, batch, args.speaker, args.instruct, seed=args.seed + offset, **gen_opts)
                 except RuntimeError as e:
-                    # 若整批 OOM 或异常，清显存后降级逐条合成，避免中断大任务。
+                    # 若整批 OOM 或异常，安全清理显存后降级逐条合成，避免中断大任务。
                     if is_cuda:
-                        torch.cuda.empty_cache()
+                        try:
+                            torch.cuda.empty_cache()
+                        except Exception:
+                            pass
                     print(f"\n批次 {offset} 推理异常（{e}），降级逐条重试…", file=sys.stderr, flush=True)
                     wavs = []
                     sr = 24000
