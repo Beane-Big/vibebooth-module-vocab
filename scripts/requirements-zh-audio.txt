@@ -1,0 +1,6 @@
+# 离线批量生成中文语音包（zh-audio.db）所需的 GPU 环境依赖（仅开发者在 GPU 机器上运行，不打进容器镜像）。
+# 建议先按本机 CUDA 版本安装 PyTorch，再执行：pip install -r scripts/requirements-zh-audio.txt
+qwen-tts>=0.0.5
+numpy>=1.26
+soundfile>=0.12
+tqdm>=4.66

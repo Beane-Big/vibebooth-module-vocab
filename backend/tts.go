@@ -47,6 +47,7 @@ type speaker struct {
 	dir    string
 	texts  map[string]bool // 英文声音能读的
 	zh     map[string]bool // 中文声音能读的
+	zhPack *zhPack         // 可选：离线预生成的中文音频只读包（命中时零延迟直出，不经过语音容器）
 	client *http.Client
 
 	// 语音容器一次只合成一句：用优先级队列让“正在播放的请求”插队到后台预取（X-Vocab-Prefetch）前面，
@@ -209,9 +210,17 @@ func (s *speaker) audio(ctx context.Context, voice, text string) ([]byte, error)
 }
 
 func (s *speaker) audioWithPriority(ctx context.Context, voice, text string, prefetch bool) ([]byte, error) {
+	if ttsVoices[voice] && s.zhPack != nil {
+		if b, ok := s.zhPack.Lookup(ctx, text); ok {
+			return b, nil
+		}
+	}
 	path := s.cachePath(voice, text)
 	if b, err := os.ReadFile(path); err == nil {
 		return b, nil
+	}
+	if s.url == "" {
+		return nil, errTTSDown
 	}
 
 	// 同一个音频正在合成时合并等待，避免重复请求排队。

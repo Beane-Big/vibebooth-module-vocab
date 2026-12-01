@@ -14,8 +14,19 @@ ARG APK_MIRROR=https://dl-cdn.alpinelinux.org/alpine
 RUN --mount=type=cache,target=/var/cache/apk,sharing=locked \
     case "$APK_MIRROR" in https://*) ;; *) echo "APK_MIRROR 必须是 HTTPS 地址" >&2; exit 1 ;; esac \
  && printf '%s/v3.22/main\n%s/v3.22/community\n' "${APK_MIRROR%/}" "${APK_MIRROR%/}" > /etc/apk/repositories \
- && apk --cache-dir /var/cache/apk add ffmpeg python3 py3-pillow font-noto font-noto-cjk \
+ && apk --cache-dir /var/cache/apk add ca-certificates curl ffmpeg python3 py3-pillow font-noto font-noto-cjk \
  && adduser -D -u 10001 app
+# 可选：构建时下载离线预生成的中文音频包（GitHub Release Asset，构建器可传 ZH_AUDIO_URL 换镜像/代理）。
+ARG ZH_AUDIO_URL=
+ARG ZH_AUDIO_SHA256=
+RUN if [ -n "$ZH_AUDIO_URL" ]; then \
+      case "$ZH_AUDIO_URL" in https://*|http://*) ;; *) echo "ZH_AUDIO_URL 必须是 HTTP(S) 地址" >&2; exit 1 ;; esac; \
+      mkdir -p /usr/local/share/vocab; \
+      curl -fSL --retry 3 --retry-delay 2 "$ZH_AUDIO_URL" -o /usr/local/share/vocab/zh-audio.db; \
+      if [ -n "$ZH_AUDIO_SHA256" ]; then \
+        echo "$ZH_AUDIO_SHA256  /usr/local/share/vocab/zh-audio.db" | sha256sum -c -; \
+      fi; \
+    fi
 COPY video.py /usr/local/lib/vocab-video.py
 # 数据目录挂载命名卷；先建好并交给 app 用户，卷第一次创建时会沿用这个属主。
 RUN mkdir /data && chown app /data
