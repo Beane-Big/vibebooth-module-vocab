@@ -402,7 +402,17 @@ def load_qwen3_tts(model_id: str, device: str):
     return Qwen3TTSModel.from_pretrained(model_id, **kwargs)
 
 
-def synth_batch(model, texts: list[str], speaker: str, instruct: str, seed: int | None = None):
+def synth_batch(
+    model,
+    texts: list[str],
+    speaker: str,
+    instruct: str,
+    seed: int | None = None,
+    temperature: float = 0.45,
+    top_p: float = 0.85,
+    subtalker_temperature: float = 0.55,
+    repetition_penalty: float = 1.05,
+):
     import torch
 
     if seed is not None:
@@ -420,6 +430,10 @@ def synth_batch(model, texts: list[str], speaker: str, instruct: str, seed: int 
         "language": ["Chinese"] * n,
         "speaker": [speaker] * n,
         "max_new_tokens": max_new_tokens,
+        "temperature": temperature,
+        "top_p": top_p,
+        "subtalker_temperature": subtalker_temperature,
+        "repetition_penalty": repetition_penalty,
     }
     if instruct:
         call_kwargs["instruct"] = [instruct] * n
@@ -450,9 +464,22 @@ def run_samples(args: argparse.Namespace, all_texts: list[str]) -> int:
     for spk in speakers:
         spk_dir = out_root / spk
         spk_dir.mkdir(parents=True, exist_ok=True)
-        print(f"\n生成试听样本：{spk}（共 {len(samples)} 条）→ {spk_dir}", flush=True)
+        print(
+            f"\n生成试听样本：{spk}（temp={args.temperature}, top_p={args.top_p}, sub_temp={args.subtalker_temperature}, instruct={args.instruct!r}）→ {spk_dir}",
+            flush=True,
+        )
         for idx, text in enumerate(samples, 1):
-            wavs, sr = synth_batch(model, [text], spk, args.instruct, seed=args.seed + idx)
+            wavs, sr = synth_batch(
+                model,
+                [text],
+                spk,
+                args.instruct,
+                seed=args.seed + idx,
+                temperature=args.temperature,
+                top_p=args.top_p,
+                subtalker_temperature=args.subtalker_temperature,
+                repetition_penalty=args.repetition_penalty,
+            )
             mp3, dur_ms, issue = process_waveform(wavs[0], sr, text, args.bitrate)
             slug = re.sub(r"[^\w\u4e00-\u9fff]+", "_", text)[:24].strip("_") or f"item_{idx}"
             fname = spk_dir / f"{idx:02d}_{slug}.mp3"
@@ -546,15 +573,21 @@ def run_build(args: argparse.Namespace, all_texts: list[str]) -> int:
     try:
         for offset in range(0, len(todo), bs):
             batch = todo[offset : offset + bs]
+            gen_opts = {
+                "temperature": args.temperature,
+                "top_p": args.top_p,
+                "subtalker_temperature": args.subtalker_temperature,
+                "repetition_penalty": args.repetition_penalty,
+            }
             try:
-                wavs, sr = synth_batch(model, batch, args.speaker, args.instruct, seed=args.seed + offset)
+                wavs, sr = synth_batch(model, batch, args.speaker, args.instruct, seed=args.seed + offset, **gen_opts)
             except RuntimeError as e:
                 # 若整批 OOM 或异常，降级为逐条合成，避免中断大任务。
                 print(f"\n批次 {offset} 推理异常（{e}），降级逐条重试…", file=sys.stderr, flush=True)
                 wavs = []
                 sr = 24000
                 for j, item in enumerate(batch):
-                    w1, sr = synth_batch(model, [item], args.speaker, args.instruct, seed=args.seed + offset + j)
+                    w1, sr = synth_batch(model, [item], args.speaker, args.instruct, seed=args.seed + offset + j, **gen_opts)
                     wavs.append(w1[0])
 
             rows_to_write: list[tuple[str, str, bytes, int]] = []
@@ -567,7 +600,7 @@ def run_build(args: argparse.Namespace, all_texts: list[str]) -> int:
                 while issue and attempt < args.retries:
                     attempt += 1
                     retry_seed = args.seed + offset * 17 + j * 31 + attempt * 1009
-                    w_retry, sr_retry = synth_batch(model, [text], args.speaker, args.instruct, seed=retry_seed)
+                    w_retry, sr_retry = synth_batch(model, [text], args.speaker, args.instruct, seed=retry_seed, **gen_opts)
                     mp3_r, dur_r, issue_r = process_waveform(w_retry[0], sr_retry, text, args.bitrate)
                     if not issue_r or (len(mp3_r) > 0 and len(mp3) == 0):
                         mp3, dur_ms, issue = mp3_r, dur_r, issue_r
@@ -612,6 +645,9 @@ def run_build(args: argparse.Namespace, all_texts: list[str]) -> int:
             "model": args.model,
             "speaker": args.speaker,
             "instruct": args.instruct,
+            "temperature": str(args.temperature),
+            "top_p": str(args.top_p),
+            "subtalker_temperature": str(args.subtalker_temperature),
             "bitrate_kbps": str(args.bitrate),
             "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         },
@@ -635,9 +671,13 @@ def main() -> int:
     p.add_argument("--speaker", default="Serena", help="Qwen3-TTS CustomVoice 说话人（推荐 Serena 或 Vivian）")
     p.add_argument(
         "--instruct",
-        default="",
-        help="可选风格指令，留空走模型默认自然音色（例：用清晰、自然、平稳的标准普通话朗读）",
+        default="用平静客观的语气正常说话，不要带多余感情",
+        help="风格指令（默认平静客观；传空串 \"\" 则完全不传指令）",
     )
+    p.add_argument("--temperature", type=float, default=0.45, help="采样温度，越低语气越平实稳定（模型原生默认 0.9，词典朗读建议 0.35~0.55）")
+    p.add_argument("--top-p", type=float, default=0.85, help="核采样 top_p（默认 0.85）")
+    p.add_argument("--subtalker-temperature", type=float, default=0.55, help="声学细节采样温度（默认 0.55，降低戏剧化起伏）")
+    p.add_argument("--repetition-penalty", type=float, default=1.05, help="重复惩罚（默认 1.05）")
     p.add_argument("--device", default="cuda:0", help="推理设备（默认 cuda:0）")
     p.add_argument("--batch-size", type=int, default=8, help="批大小（16GB 显存建议 8~16，8GB 建议 4）")
     p.add_argument("--bitrate", type=int, default=96, help="MP3 恒定码率 kbps（默认 96）")
