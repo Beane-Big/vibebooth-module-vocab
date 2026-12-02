@@ -176,6 +176,15 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def prune_stale(conn: sqlite3.Connection, valid_hashes: set[str]) -> int:
+    existing = [row[0] for row in conn.execute("SELECT hash FROM audio").fetchall()]
+    stale = [(h,) for h in existing if h not in valid_hashes]
+    if stale:
+        conn.executemany("DELETE FROM audio WHERE hash = ?", stale)
+        conn.commit()
+    return len(stale)
+
+
 def finalize_db(conn: sqlite3.Connection, meta: dict[str, str]) -> None:
     for k, v in meta.items():
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (k, str(v)))
@@ -571,6 +580,10 @@ def run_build(args: argparse.Namespace, all_texts: list[str]) -> int:
         print(f"词库共 {len(all_texts)} 条，已完成 {len(existing)} 条，本次待生成 {len(todo)} 条", flush=True)
 
     if not todo:
+        if args.prune:
+            removed = prune_stale(conn, {text_hash(t) for t in all_texts})
+            if removed:
+                print(f"已清理 {removed} 条词库中不再使用的旧音频。")
         print("全部条目已生成，执行收尾压缩与校验…")
         finalize_db(
             conn,
@@ -694,6 +707,11 @@ def run_build(args: argparse.Namespace, all_texts: list[str]) -> int:
                 f.write(f"{h}\t{issue}\t{text}\n")
         print(f"\n注意：有 {len(anomalies)} 条在重试后仍触发 QA 提示，已写入 {anom_path}，可抽听后用 --regen-file 重跑。")
 
+    if args.prune:
+        removed = prune_stale(conn, {text_hash(t) for t in all_texts})
+        if removed:
+            print(f"已清理 {removed} 条词库中不再使用的旧音频。")
+
     finalize_db(
         conn,
         {
@@ -747,6 +765,7 @@ def main() -> int:
     p.add_argument("--regen-text", action="append", help="定向重新生成指定文本并覆盖进音频包（可重复传入）")
     p.add_argument("--regen-file", help="定向重新生成文件里的文本（支持 anomalies.tsv 或纯文本逐行）")
     p.add_argument("--anomalies", default=str(DEFAULT_ANOMALIES), help="QA 异常清单输出路径")
+    p.add_argument("--prune", action="store_true", help="收尾时清理包内不再存在于当前 core.json 的旧音频并 VACUUM 压缩")
     p.add_argument("--verify", action="store_true", help="校验音频包覆盖率、完整性并打印 SHA256（无需 GPU）")
     args = p.parse_args()
 

@@ -120,11 +120,129 @@ function cleanTranslation(tr, pos) {
 
 const names = /\b(Tom|Mary|John|Ken|Jack|Mike|Bob|Bill|Jim|Mr|Mrs|Ms)\b/;
 const tokens = (t) => new Set(t.toLowerCase().match(/[a-z']+/g) ?? []);
-const similar = (a, b) => {
+
+// 词内例句去重：过滤同义改写、只换人称/时态/缩写、以及中文翻译几乎一致的重复例句。
+const stopWords = new Set(
+  "a an the is am are was were be been being have has had do does did will would shall should can could may might must to of in on at for with by from as into about like through after over between out against during without before under around among i me my mine myself you your yours yourself he him his himself she her hers herself it its itself we us our ours ourselves they them their theirs themselves this that these those there here who whom whose which what where when why how all any both each few more most other some such no nor not only own same so than too very just don't doesn't didn't won't wouldn't can't couldn't shouldn't isn't aren't wasn't weren't haven't hasn't hadn't i'm i've i'll i'd you're you've you'll you'd he's she's it's we're they're that's there's here's let's don doesn didn won wouldn couldn shouldn isn aren wasn weren haven hasn hadn re ve ll m s t d and or but if because while although though since until unless ever never always often usually sometimes really quite much many every very well get got getting make made take took give gave come came go went".split(
+    " ",
+  ),
+);
+
+function normEn(s) {
+  return s
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\bcan't\b/g, "cannot")
+    .replace(/\bwon't\b/g, "will not")
+    .replace(/n't\b/g, " not")
+    .replace(/'ll\b/g, " will")
+    .replace(/'re\b/g, " are")
+    .replace(/'ve\b/g, " have")
+    .replace(/'m\b/g, " am")
+    .replace(/'d\b/g, " would")
+    .replace(/'s\b/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stemEn(w) {
+  if (w.length <= 3) return w;
+  if (w.endsWith("ies") && w.length > 4) return w.slice(0, -3) + "y";
+  if (w.endsWith("ing") && w.length > 5) return w.slice(0, -3);
+  if (w.endsWith("ed") && w.length > 4) return w.slice(0, -2);
+  if (w.endsWith("es") && w.length > 4 && /(shes|ches|xes|zes|sses)$/.test(w)) return w.slice(0, -2);
+  if (w.endsWith("s") && !w.endsWith("ss") && w.length > 3) return w.slice(0, -1);
+  return w;
+}
+
+function editSim(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const la = a.length;
+  const lb = b.length;
+  const maxLen = Math.max(la, lb);
+  // 长度差距过大时不可能达到阈值，提前剪枝
+  if (Math.min(la, lb) / maxLen < 0.55) return 0;
+  let prev = new Uint16Array(lb + 1);
+  let curr = new Uint16Array(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const del = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + cost;
+      curr[j] = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return 1 - prev[lb] / maxLen;
+}
+
+function setInter(a, b) {
   let n = 0;
-  for (const x of a) if (b.has(x)) n++;
-  return n / (a.size + b.size - n) > 0.5;
-};
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  for (const x of small) if (large.has(x)) n++;
+  return n;
+}
+
+function exampleFeatures(en, zh, targetStems) {
+  const raw = tokens(en);
+  const ne = normEn(en);
+  const words = ne ? ne.split(" ") : [];
+  const fourGrams = new Set();
+  for (let i = 0; i + 4 <= words.length; i++) fourGrams.add(words.slice(i, i + 4).join(" "));
+  const content = new Set();
+  for (const w of words) {
+    if (!w || w.length <= 2 || stopWords.has(w)) continue;
+    const st = stemEn(w);
+    if (targetStems.has(w) || targetStems.has(st)) continue;
+    content.add(st);
+  }
+  const nz = zh.replace(/[\s\p{P}\p{S}]+/gu, "");
+  const zhChars = new Set([...nz]);
+  const zhBigrams = new Set();
+  for (let i = 0; i + 1 < nz.length; i++) zhBigrams.add(nz.slice(i, i + 2));
+  return { raw, ne, fourGrams, content, nz, zhChars, zhBigrams };
+}
+
+function isSimilarExample(a, b) {
+  // 1. 原始词元高度重合
+  const rawInter = setInter(a.raw, b.raw);
+  if (rawInter / (a.raw.size + b.raw.size - rawInter) >= 0.48) return true;
+  // 2. 连续 4 个英文词完全相同（同一固定搭配/模板句反复出现，如 from beginning to end）
+  if (a.fourGrams.size && b.fourGrams.size && setInter(a.fourGrams, b.fourGrams) >= 1) return true;
+  // 3. 规范化英文编辑距离很近（如只换人称/缩写/单复数/数字）
+  const enSim = editSim(a.ne, b.ne);
+  if (enSim >= 0.65) return true;
+  // 4. 除去目标词与停用词后的实词明显重合
+  const minContent = Math.min(a.content.size, b.content.size);
+  if (minContent >= 2) {
+    const ci = setInter(a.content, b.content);
+    if (ci >= 2) {
+      const cJac = ci / (a.content.size + b.content.size - ci);
+      const cOvl = ci / minContent;
+      if (cJac >= 0.5 || cOvl >= 0.65) return true;
+    }
+  } else if (minContent === 1) {
+    // 较短句只有一个实词且完全被另一句包含，搭配中等编辑相似度即判重复（如 financial analyst）
+    if (setInter(a.content, b.content) === 1 && (enSim >= 0.52 || editSim(a.nz, b.nz) >= 0.52)) return true;
+  }
+  // 5. 中文翻译高度相似（捕获英文同义改写但意思几乎一样的句子）
+  if (a.nz.length >= 4 && b.nz.length >= 4) {
+    if (editSim(a.nz, b.nz) >= 0.62) return true;
+    if (a.zhBigrams.size >= 3 && b.zhBigrams.size >= 3) {
+      const bi = setInter(a.zhBigrams, b.zhBigrams);
+      if (bi / (a.zhBigrams.size + b.zhBigrams.size - bi) >= 0.42) return true;
+    }
+    const minC = Math.min(a.zhChars.size, b.zhChars.size);
+    if (minC >= 5 && setInter(a.zhChars, b.zhChars) / minC >= 0.7) return true;
+  }
+  return false;
+}
 
 // 过滤不适合家庭/学习及自媒体发布的例句（色情低俗、自杀自残、恐袭凶杀、毒品赌博、涉政敏感、外网平台、粗口脏话）。
 const unsafeExamplePatterns = [
@@ -238,6 +356,7 @@ async function main() {
       .sort((a, b) => a.s - b.s || a.en.length - b.en.length);
     const ex = [];
     const seen = [];
+    const targetStems = new Set(x.forms.flatMap((f) => [f, stemEn(f)]));
     for (const c of [...scored, ...(extra[x.w] ?? []).map((e) => ({ ...e, extra: true }))]) {
       const zh = c.extra ? c.zh : toSimplified(cmn.get(pairs.get(c.id)));
       const src = c.extra ? "extra" : `tatoeba:${c.id}`;
@@ -245,9 +364,9 @@ async function main() {
       const finalEn = overridden ? overridden.en : c.en;
       const finalZh = overridden ? overridden.zh : zh;
       if (!c.extra && !overridden && isUnsafeExample(finalEn, finalZh)) continue;
-      const t = tokens(finalEn);
-      if (seen.some((s) => similar(s, t))) continue;
-      seen.push(t);
+      const feat = exampleFeatures(finalEn, finalZh, targetStems);
+      if (seen.some((s) => isSimilarExample(s, feat))) continue;
+      seen.push(feat);
       ex.push({ en: finalEn, zh: finalZh, src: overridden ? "extra" : src });
       if (ex.length === PER_WORD) break;
     }

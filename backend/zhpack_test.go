@@ -117,7 +117,7 @@ func TestZhPackServesWithoutTTSContainer(t *testing.T) {
 	}
 
 	// 5. 校验 Go 白名单条数与离线打包脚本 scripts/build-zh-audio.py 提取条数完全一致。
-	if len(sp.zh) != 12421 {
-		t.Fatalf("expected 12421 unique Chinese texts in speaker allowlist, got %d", len(sp.zh))
+	if len(sp.zh) != 12494 {
+		t.Fatalf("expected 12494 unique Chinese texts in speaker allowlist, got %d", len(sp.zh))
 	}
 }
