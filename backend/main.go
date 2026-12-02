@@ -49,6 +49,8 @@ func main() {
 		} else if pack != nil {
 			defer pack.Close()
 			speech.zhPack = pack
+			// 清理旧版在线合成遗留在卷里的中文 MP3 缓存，释放磁盘空间。
+			_ = os.RemoveAll(filepath.Join(dataDir, "tts", "zf_001"))
 			slog.Info("已加载中文离线音频包", "path", pack.path, "count", pack.count, "speaker", pack.meta["speaker"], "model", pack.meta["model"])
 		}
 	}

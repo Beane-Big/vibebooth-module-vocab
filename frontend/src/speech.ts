@@ -1,12 +1,13 @@
 import { ttsUrl } from "./api";
 
-// 朗读：用模块自带的语音（英文 Kokoro v1.0，中文与中英混读 Kokoro v1.1-zh；后端合成 MP3 并存起来，全家共用）。
-// 语音容器不可用时（独立模式没有语音容器，或者语音容器出错）退回浏览器自带的 speechSynthesis。
+// 朗读：英文用模块自带的语音容器（Kokoro v1.0，后端合成 MP3 并存起来，全家共用）；
+// 中文（含中英混读）由后端从离线预生成的只读音频包 zh-audio.db（Qwen3-TTS Serena）零延迟返回。
+// 语音服务不可用时（如独立模式未挂载音频包或没有语音容器）退回浏览器自带的 speechSynthesis。
 // 语速在播放时调（playbackRate，浏览器默认保持音调不变），同一句只存一份音频。
 export const canSpeak = typeof window !== "undefined" && ("speechSynthesis" in window || "Audio" in window);
 const canBrowserSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
 
-// 语言（口音）对应的模块声音，要和 tts/voices.py 一致。
+// 语言（口音）对应的模块声音，要和后端 tts.go 一致（英文对应 tts/voices.py）。
 const ttsVoice: Record<string, string> = { "en-US": "af_heart", "en-GB": "bf_emma", "zh-CN": "zf_001" };
 
 // 语音容器不可用（503、断网）后这段时间内直接用浏览器朗读，不再每句都等它报错。

@@ -16,9 +16,9 @@ RUN --mount=type=cache,target=/var/cache/apk,sharing=locked \
  && printf '%s/v3.22/main\n%s/v3.22/community\n' "${APK_MIRROR%/}" "${APK_MIRROR%/}" > /etc/apk/repositories \
  && apk --cache-dir /var/cache/apk add ca-certificates curl ffmpeg python3 py3-pillow font-noto font-noto-cjk \
  && adduser -D -u 10001 app
-# 可选：构建时下载离线预生成的中文音频包（GitHub Release Asset，构建器可传 ZH_AUDIO_URL 换镜像/代理）。
-ARG ZH_AUDIO_URL=
-ARG ZH_AUDIO_SHA256=
+# 构建时下载离线预生成的中文音频包（GitHub Release Asset；国内服务器可在构建器设置 ZH_AUDIO_URL 换镜像/代理地址）。
+ARG ZH_AUDIO_URL=https://github.com/Beane-Big/vibebooth-module-vocab/releases/download/zh-audio-v1/zh-audio.db
+ARG ZH_AUDIO_SHA256=b63b205f57b4097e6fbc63d09031fb73d071f2313092ed7ce02dff4958894f21
 RUN if [ -n "$ZH_AUDIO_URL" ]; then \
       case "$ZH_AUDIO_URL" in https://*|http://*) ;; *) echo "ZH_AUDIO_URL 必须是 HTTP(S) 地址" >&2; exit 1 ;; esac; \
       mkdir -p /usr/local/share/vocab; \
