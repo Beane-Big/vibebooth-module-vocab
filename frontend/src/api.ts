@@ -110,9 +110,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const tz = `tz=${new Date().getTimezoneOffset()}`;
 const base = "/api/vocab";
 
-// 朗读音频的网址（GET 返回 MP3，见 speech.ts；中文升级为离线音频包使用 v=9，英文保留 v=8 命中既有浏览器缓存）。
-export const ttsUrl = (text: string, voice: string) =>
-  `${base}/tts?voice=${voice}&text=${encodeURIComponent(text)}&v=${voice === "zf_001" ? 9 : 8}`;
+// 朗读音频的网址（GET 返回 MP3，见 speech.ts）。
+export const ttsUrl = (text: string, voice: string) => `${base}/tts?voice=${voice}&text=${encodeURIComponent(text)}&v=8`;
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) });
 
 export const api = {

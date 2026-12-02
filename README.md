@@ -21,24 +21,23 @@
 
 视频导出页可上传、预览、替换或移除共享片头和片尾。支持单个不超过 50 MB、30 秒、4K 的 MP4/MOV，服务端统一转为竖屏 1080×1920、24 fps、H.264/AAC；无音轨视频自动补静音。未上传的片段会省略。新建和历史重生成都使用当前素材，并在任务开始时复制一份，生成过程中替换素材不会影响成片。服务器只长期保留当前两份素材，成片仍按 24 小时规则清理。素材接口为 `GET /api/vocab/video/assets` 查询，以及 `POST/GET/DELETE /api/vocab/video/assets/intro`、`.../outro` 上传、预览和移除，上传使用 multipart 的 `file` 字段。后续自动化可沿用 `POST /api/vocab/video` 创建任务、`GET /api/vocab/video` 查询列表、`GET /api/vocab/video/file?id=...` 下载成片，均需要视频导出权限。
 
-中文释义与例句翻译（含 Mac、PC 等中英混读）采用由 Qwen3-TTS（`Serena` 女声，Apache 2.0）离线预生成的 96 kbps MP3 只读音频包 `zh-audio.db`，后端零延迟直出；视频导出的英文例句逐词拼读放慢至 0.85× 语速并增大词间停顿（0.38s）。
+中文例句含 Mac、PC 等英文时，由 Kokoro-82M-v1.1-zh 同一个中文女声（`zf_001`）原生合成，不再男女声混读；缓存和浏览器请求带有新版本，升级后会重新生成音频。视频导出的英文例句逐词拼读放慢至 0.85× 语速并增大词间停顿（0.38s）。
 
 ## 词库
 
-`backend/deck/core.json` 是生成好的词库，提交在仓库里，构建镜像不需要联网下载。要更新时运行 `npm install` 再 `npm run deck`：脚本下载 ECDICT、CMUdict、Britfone 和 Tatoeba 的原始数据到 `.cache/deck/`，按词频取前 3000 名、按字母排序，每个词挑最多 5 条中英例句。更新词库中文后，可在带 GPU 的机器上运行 `python scripts/build-zh-audio.py` 增量补齐并生成新的 `dist/zh-audio.db` 上传到 GitHub Release。来源和许可证见 `backend/deck/NOTICE.md`。
+`backend/deck/core.json` 是生成好的词库，提交在仓库里，构建镜像不需要联网下载。要更新时运行 `npm install` 再 `npm run deck`：脚本下载 ECDICT、CMUdict、Britfone 和 Tatoeba 的原始数据到 `.cache/deck/`，按词频取前 3000 名、按字母排序，每个词挑最多 5 条中英例句。来源和许可证见 `backend/deck/NOTICE.md`。
 
 ## 朗读
 
-英文用模块自带的 Kokoro-82M v1.0 语音，在容器 `vocab-tts`（代码在 `tts/`）里按需合成 MP3 并存在卷里，全家共用；中文（释义、例句翻译及中英混读）直接由后端从只读音频包 `/usr/local/share/vocab/zh-audio.db` 零延迟返回，不占用 CPU 推理或数据卷空间；语音服务不可用时退回浏览器朗读。
+英文用模块自带的 Kokoro-82M v1.0 语音，中文（释义、例句翻译及中英混读）用 Kokoro-82M-v1.1-zh（`sherpa-onnx`，Apache 2.0）的 `zf_001` 女声，都在容器 `vocab-tts`（代码在 `tts/`）里合成，后端把每句的 MP3 存在卷里，全家共用；语音容器不可用时退回浏览器朗读。模型在构建镜像时下载，英文孤立词拼读自动补强读重音与句末句点并采用温和静音裁剪，中文通过自定义词典修正高频多音字（如“目的地”、“能干”等）。
 
-构建镜像时要下载 Python 包、HuggingFace 上的英文 Kokoro v1.0 模型、GitHub 上的 spaCy 英文模型，以及本仓库 GitHub Release 上的中文音频包 `zh-audio.db`（会自动校验 SHA256）。服务器在国内连 GitHub 慢时，可在构建器设置里加这些构建参数（不加就用官方源）：
+构建时要下载 Python 包、HuggingFace 上的模型（英文 Kokoro v1.0 与中文 Kokoro v1.1-zh）和 GitHub 上的 spaCy 英文模型。服务器在国内时，在构建器设置里加这些构建参数（不加就用官方源）：
 
 | 参数 | 例子 |
 | --- | --- |
 | `PIP_INDEX_URL` | `https://pypi.tuna.tsinghua.edu.cn/simple` |
 | `HF_ENDPOINT` | `https://hf-mirror.com` |
 | `SPACY_MODEL_URL` | en_core_web_sm 的 wheel 在镜像里的地址（3.8.0 或 3.7.1 都行，hf-mirror 上是 3.7.1），GitHub 能连上时不用填 |
-| `ZH_AUDIO_URL` | `zh-audio.db` 的加速/镜像地址（默认从本仓库 GitHub Release `zh-audio-v1` 下载），GitHub 能连上时不用填 |
 
 后端的视频导出依赖 FFmpeg、Python 和字体。系统包下载慢时，在构建器的构建参数中添加 `APK_MIRROR=https://mirrors.aliyun.com/alpine`。它与 Go 的 `GOPROXY` 分别控制系统包和 Go 依赖下载。已下载的系统包会保留在构建缓存中，超时后重试可复用。
 

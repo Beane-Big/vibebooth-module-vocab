@@ -12,7 +12,7 @@ services:
     depends_on:
       - vocab-tts
 
-  # 英文朗读服务（Kokoro v1.0 语音），不对外，只有后端调用；模型在构建镜像时下载好，运行时不联网（中文由后端离线音频包直出）。
+  # 朗读服务（Kokoro 语音），不对外，只有后端调用；模型在构建镜像时下载好，运行时不联网。
   vocab-tts:
     image: vb-vocab-tts:${VERSION}
     build: ./tts

@@ -7,3 +7,5 @@ espeakng-loader==0.2.4
 onnxruntime==1.31.1
 numpy==2.5.4
 soundfile==0.14.0
+# 中文和中英混读用 sherpa-onnx 跑 Kokoro-82M-v1.1-zh（Apache 2.0，纯 CPU 推理，无需 PyTorch/transformers/Piper）。
+sherpa-onnx==2.0.3

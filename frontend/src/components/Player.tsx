@@ -36,20 +36,10 @@ const enOf = (p: Page) => (p.example >= 0 ? p.word.ex[p.example].en : p.word.w);
 const zhOf = (p: Page) => (p.example >= 0 ? p.word.ex[p.example].zh : plainZhAll(p.word.zh));
 const tokensOf = (en: string) => en.match(/(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:st|nd|rd|th)?|[A-Za-z]+(?:['’-][A-Za-z]+)*/gi) ?? [];
 
-// 中文读完到英文开始之间停多久；拼读时词和词之间停多久（毫秒）。
+// 中文读完到英文开始之间停多久；拼读时词和词之间停多久（毫秒）；单词中文释义朗读倍速。
 const zhGap = 250;
 const spellGap = 180;
-
-// 单词页中文释义越短，大模型原生朗读越偏拖沓；按实词字数阶梯提速，例句中文略放缓至 0.93×（与 backend/video.py 保持完全一致）。
-function zhRateFor(page: Page, text: string) {
-  if (page.example >= 0) return 0.93;
-  const n = (text.match(/[\u3400-\u9fffA-Za-z0-9]/g) ?? []).length;
-  if (n <= 2) return 1.3;
-  if (n <= 4) return 1.24;
-  if (n <= 6) return 1.18;
-  if (n <= 10) return 1.12;
-  return 1.06;
-}
+const wordZhRate = 0.9;
 
 // 学习卡片的播放器，卡片撑满播放器的高度。手动模式像翻卡片：卡片跟着手指左右拖、方向键或按钮翻页，每进一页读一遍英文；
 // 自动模式按“中文一遍 → 英文读几遍 → 停顿”一页页往下放（单词默认读两遍英文，例句三遍，第二遍拼读：一个词一个词地读），
@@ -142,8 +132,7 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     const en = enOf(page);
     if (withZh) {
       // 中文正在播放时再在后台预取本页英文，既不抢占中文合成，又能衔接紧随其后的英文朗读。
-      const zh = zhOf(page);
-      const zhPromise = speak(zh, "zh-CN", zhRateFor(page, zh));
+      const zhPromise = speak(zhOf(page), "zh-CN", page.example < 0 ? wordZhRate : 1);
       prefetchSpeech(en, accent);
       await zhPromise;
       if (run.current !== id) return 0;

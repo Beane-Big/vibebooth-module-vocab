@@ -43,17 +43,6 @@ func main() {
 	api := http.NewServeMux()
 	newHandlers(deck, dict, store).register(api)
 	speech := newSpeaker(env("TTS_URL", "http://vocab-tts:8880"), filepath.Join(dataDir, "tts"), deck, dict)
-	if packPath := env("ZH_AUDIO_PACK", "/usr/local/share/vocab/zh-audio.db"); packPath != "" {
-		if pack, err := openZhPack(packPath); err != nil {
-			slog.Warn("加载中文音频包失败，回退语音容器", "path", packPath, "err", err)
-		} else if pack != nil {
-			defer pack.Close()
-			speech.zhPack = pack
-			// 清理旧版在线合成遗留在卷里的中文 MP3 缓存，释放磁盘空间。
-			_ = os.RemoveAll(filepath.Join(dataDir, "tts", "zf_001"))
-			slog.Info("已加载中文离线音频包", "path", pack.path, "count", pack.count, "speaker", pack.meta["speaker"], "model", pack.meta["model"])
-		}
-	}
 	speech.register(api)
 	exporter := &videoExporter{deck: deck, speech: speech, db: store.db, dir: filepath.Join(dataDir, "videos")}
 	if err := exporter.initialize(); err != nil {

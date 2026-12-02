@@ -19,12 +19,11 @@ import (
 	"time"
 )
 
-// 朗读：英文用模块自带的语音容器 vocab-tts 合成 MP3（Kokoro v1.0），存在卷里的 tts/ 目录；
-// 中文（含中英混读）直接从只读离线音频包 zh-audio.db（Qwen3-TTS Serena）零延迟返回，不在卷里重复落盘。
-// 同一个英文声音读同一段文字只合成一次，所有人共用，重启也还在。
+// 朗读：用模块自带的语音容器 vocab-tts 合成 MP3（英文 Kokoro v1.0，中文与中英混读 Kokoro v1.1-zh），存在卷里的 tts/ 目录。
+// 同一个声音读同一段文字只合成一次，所有人共用，重启也还在。
 // 只朗读词库里的词、例句和例句里出现的词（弹框能点到的），以及自动播放读的中文（释义、例句翻译），别的文字不合成，缓存不会被随便塞满。
 
-// ttsVoices 要和前端 speech.ts 一致：值为真是中文声音（优先查离线音频包 zh-audio.db），假是英文声音（对应 tts/voices.py）。
+// ttsVoices 要和 tts/voices.py 一致：值为真是中文声音（只读中文），假是英文声音。
 var ttsVoices = map[string]bool{"af_heart": false, "bf_emma": false, "zf_001": true}
 
 // sampleText 是设置页“试听”读的句子（frontend/src/pages/SettingsPage.tsx）。
@@ -48,7 +47,6 @@ type speaker struct {
 	dir    string
 	texts  map[string]bool // 英文声音能读的
 	zh     map[string]bool // 中文声音能读的
-	zhPack *zhPack         // 可选：离线预生成的中文音频只读包（命中时零延迟直出，不经过语音容器）
 	client *http.Client
 
 	// 语音容器一次只合成一句：用优先级队列让“正在播放的请求”插队到后台预取（X-Vocab-Prefetch）前面，
@@ -124,11 +122,11 @@ func (s *speaker) normalize(text string, zh bool) (string, bool) {
 
 func (s *speaker) cachePath(voice, text string) string {
 	cacheText := text
-	// 中文正式运行时全部命中 zh-audio.db；未挂载音频包的测试环境回退使用 v5 缓存键；
+	// 中文（zf_001，升级全精度 FP32 模型 + 清晰度 EQ + 响度归一化 + 128kbps MP3）使用 v4 缓存键；
 	// 英文孤立单词（无空格，恢复原生直出与 trim=True，仅定向修复 ʤ/ʧ 与 they）使用 v7 缓存键；
 	// 英文整句沿用原有缓存键，升级后可直接命中服务器上已经缓存好的英文例句音频。
 	if ttsVoices[voice] {
-		cacheText = "tts-v5\n" + text
+		cacheText = "tts-v4\n" + text
 	} else if !strings.ContainsAny(text, " \t\r\n") {
 		cacheText = "tts-v7\n" + text
 	}
@@ -211,17 +209,9 @@ func (s *speaker) audio(ctx context.Context, voice, text string) ([]byte, error)
 }
 
 func (s *speaker) audioWithPriority(ctx context.Context, voice, text string, prefetch bool) ([]byte, error) {
-	if ttsVoices[voice] && s.zhPack != nil {
-		if b, ok := s.zhPack.Lookup(ctx, text); ok {
-			return b, nil
-		}
-	}
 	path := s.cachePath(voice, text)
 	if b, err := os.ReadFile(path); err == nil {
 		return b, nil
-	}
-	if s.url == "" {
-		return nil, errTTSDown
 	}
 
 	// 同一个音频正在合成时合并等待，避免重复请求排队。

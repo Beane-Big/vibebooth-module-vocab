@@ -11,9 +11,10 @@
 
 # 朗读用到的模型和程序
 
-- 朗读用到的模型和程序（`tts/` 容器 `vocab-tts` 仅用于英文合成，中文在构建后端镜像时下载离线预生成音频包）：
-- 英文语音模型：[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0，Apache 2.0 许可证，ONNX 版本来自 [onnx-community/Kokoro-82M-v1.0-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX)；用到其中的声音 af_heart（美音）、bf_emma（英音）。
+`tts/` 里的朗读服务（容器 vocab-tts）在构建镜像时下载这些，打包进镜像：
+
+- 语音模型：[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0，Apache 2.0 许可证，ONNX 版本来自 [onnx-community/Kokoro-82M-v1.0-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX)；用到其中的声音 af_heart（美音）、bf_emma（英音）。
 - 英文注音：[misaki](https://github.com/hexgrad/misaki)，Apache 2.0 许可证；词性标注用 [spaCy](https://spacy.io) 和 en_core_web_sm，MIT 许可证。
 - 词典查不到的词用 [eSpeak NG](https://github.com/espeak-ng/espeak-ng) 注音（GPL-3.0 许可证，作为独立程序在容器里运行）。
-- 英文推理：[kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)（MIT）和 [ONNX Runtime](https://onnxruntime.ai)（MIT）。
-- 中文与中英混读语音：由 `scripts/build-zh-audio.py` 基于 [Qwen3-TTS-12Hz-1.7B-CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)（Apache 2.0 许可证，说话人 `Serena`）离线批量预生成为单文件只读音频包 `zh-audio.db`（96 kbps MP3），随 GitHub Release 发布并在构建后端镜像时校验 SHA256 打入镜像，运行时零推理直出。
+- 推理：[kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)（MIT）和 [ONNX Runtime](https://onnxruntime.ai)（MIT）。
+- 中文与中英混读语音：[Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)，Apache 2.0 许可证，INT8 ONNX 打包来自 [csukuangfj/kokoro-int8-multi-lang-v1_1](https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_1)（Apache 2.0），经 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache 2.0）推理；用到其中的中文女声 `zf_001`（sid=3）。
