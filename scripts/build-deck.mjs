@@ -254,11 +254,28 @@ const unsafeExamplePatterns = [
   /(推特|脸书|油管|谷歌|维基百科|电报|暗网|\b(youtube|twitter|facebook|instagram|tiktok|whatsapp|telegram|google|reddit|netflix|wikipedia|wechat|douyin)\b)/i,
   /(他妈的|混蛋|蠢货|白痴|滚开|去死|闭嘴|婊子|瞎BB|不屌|找个毛|鬼话|\b(fuck|fucking|shit|bullshit|damn|bitch|bastard|asshole|crap|hell|shut up|idiot|moron)\b)/i,
 ];
+// 无论目标词是什么都过滤的怪异语料（Tatoeba 网站自夸、世界语口号、圣经古英语）。
+const alwaysOddPatterns = [
+  /(\b(ye|thee|thou|thy|thine|hath|doth|tatoeba|esperanto)\b|世界语)/i,
+];
+// 对普通词过滤的不适宜主题（战争伤残暴力武器、死亡绝症车祸悲剧、犯罪虐待家暴霸凌歧视、酗酒吸烟抑郁厌世、宗教布道）。
+// 若目标词本身（forms）属于该主题词（如 war / death / cancer / crime），则允许其正常造句。
+const softUnsafePatterns = [
+  /(\b(war|wars|wartime|battlefield|weapons?|guns?|rifles?|pistols?|bullets?|shoot|shooting|shot|stab|stabbed|blood|bleeding|bleed|bloody|wound|wounded|wounds|amputat\w*|crippled|tortur\w*|slaughter\w*|kill|killed|killing|killer|kills|corpse|dead body|execution|executed|hang him|hanged|assault|kidnap\w*|hostage|bomb|explosion|exploded|grenade|missile|nuclear|invasion|invaded|massacre|genocide|riot|riots)\b|战争|打仗|战场|手臂.*失去|失去.*(手臂|胳膊|腿|眼睛|生命)|断臂|断腿|伤残|残废|开枪|枪杀|中枪|子弹|手枪|步枪|刺死|捅|流血|鲜血|血淋淋|杀害|杀死|杀了|杀人|尸体|处决|绞死|绑架|人质|爆炸|手榴弹|导弹|核武器|侵略|暴动|屠杀)/i,
+  /(\b(died|dying|death|dead|funeral|grave|graveyard|cemetery|coffin|cancer|tumor|leukemia|fatal|drown|drowned|drowning|starved|starving to death|lost his life|lost her life|lost their lives|passed away|heart attack|overdose|poisoned|poisoning|tragedy|tragic|widow|orphan)\b|死了|死去|死亡|去世|丧生|丧命|失踪|葬礼|坟墓|墓地|棺材|癌症|肿瘤|白血病|致命|溺死|淹死|饿死|毒死|中毒|心脏病发作|寡妇|孤儿|悲剧)/i,
+  /(\b(abuse|abused|abusing|domestic violence|hit a child|hitting a child|beat his|beat her|bully|bullied|bullying|racism|racist|slavery|slave|slaves|robbery|robbed|mugged|burglar|arson|fraud|bribe|bribery|smuggl\w*|prisoner|inmate|convict|guilty of|sentenced to|death penalty|jail|prison|divorce|divorced|adultery|cheat on|cheating on|revenge|vengeance)\b|虐待|家暴|打孩子|打老婆|打妻子|霸凌|欺凌|种族歧视|种族主义|奴隶|抢劫|入室盗窃|纵火|诈骗|贿赂|走私|囚犯|死刑|坐牢|监狱|离婚|出轨|通奸|报复|复仇)/i,
+  /(\b(drunk|drunken|alcoholic|alcoholism|hangover|cigarette|cigarettes|cigar|tobacco|smoking|depressed|depression|hopeless|worthless|hate myself|hate my life|kill you|i hate you|go to hell)\b|喝醉|醉酒|酗酒|酒鬼|宿醉|香烟|抽烟|吸烟|烟草|抑郁|绝望|厌世|恨死|讨厌自己|去死)/i,
+  /(\b(god knows|jesus|christ|bible|satan|devil|demon|sinners?)\b|耶稣|基督|撒旦|魔鬼|地狱|罪人|上帝知道|天晓得)/i,
+];
 const benignExamplePattern = /(with the naked eye|to the naked eye|film crew is shooting|as if to complain)/i;
-function isUnsafeExample(en, zh) {
+function isUnsafeExample(en, zh, forms = []) {
   const text = `${en} || ${zh}`;
   if (benignExamplePattern.test(en) && !/(口交|自杀|婊子|避孕套|堕胎|恐怖|毒品)/.test(text)) return false;
-  return unsafeExamplePatterns.some((re) => re.test(text));
+  if (unsafeExamplePatterns.some((re) => re.test(text))) return true;
+  if (alwaysOddPatterns.some((re) => re.test(text))) return true;
+  const wordInherent = forms.some((f) => softUnsafePatterns.some((re) => re.test(f)));
+  if (!wordInherent && softUnsafePatterns.some((re) => re.test(text))) return true;
+  return false;
 }
 
 // ecdict 逐行读 ECDICT，返回每一行的字段对象。
@@ -363,7 +380,7 @@ async function main() {
       const overridden = replacements[src];
       const finalEn = overridden ? overridden.en : c.en;
       const finalZh = overridden ? overridden.zh : zh;
-      if (!c.extra && !overridden && isUnsafeExample(finalEn, finalZh)) continue;
+      if (!c.extra && !overridden && isUnsafeExample(finalEn, finalZh, x.forms)) continue;
       const feat = exampleFeatures(finalEn, finalZh, targetStems);
       if (seen.some((s) => isSimilarExample(s, feat))) continue;
       seen.push(feat);

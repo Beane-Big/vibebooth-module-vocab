@@ -35,6 +35,10 @@
     {
       "en": "She is an academic at Oxford.",
       "zh": "她是牛津大学的一名学者。"
+    },
+    {
+      "en": "The library expanded its academic collection last spring.",
+      "zh": "图书馆去年春天扩充了学术馆藏。"
     }
   ],
   "actively": [
@@ -177,6 +181,10 @@
     {
       "en": "She is a strong advocate for children's rights.",
       "zh": "她是儿童权益的坚定倡导者。"
+    },
+    {
+      "en": "Nutritionists advocate eating more seasonal fruit and greens.",
+      "zh": "营养学家提倡多吃应季水果和绿叶菜。"
     }
   ],
   "agenda": [
@@ -233,6 +241,10 @@
     {
       "en": "She found a loyal ally in her new coworker.",
       "zh": "她在新同事中找到了一个忠实的盟友。"
+    },
+    {
+      "en": "Good sleep is a powerful ally for sharper memory.",
+      "zh": "优质睡眠是提升记忆力的得力帮手。"
     }
   ],
   "alter": [
@@ -249,6 +261,10 @@
     {
       "en": "Is there an alternative to driving?",
       "zh": "除了开车还有别的选择吗？"
+    },
+    {
+      "en": "Solar panels offer a clean alternative for rural homes.",
+      "zh": "太阳能电池板为乡村住宅提供了清洁的替代方案。"
     }
   ],
   "analysis": [
@@ -341,6 +357,14 @@
     {
       "en": "She joined the armed forces at eighteen.",
       "zh": "她十八岁参军。"
+    },
+    {
+      "en": "She arrived at the quiz armed with thorough notes.",
+      "zh": "她带着详尽的笔记来参加测验。"
+    },
+    {
+      "en": "The botanical garden features a cozy armed wooden bench.",
+      "zh": "植物园里有一张舒适的带扶手木长椅。"
     }
   ],
   "arrangement": [
@@ -539,6 +563,10 @@
     {
       "en": "Cost is the biggest barrier for many students.",
       "zh": "费用是许多学生面临的最大障碍。"
+    },
+    {
+      "en": "Warm smiles quickly break down any social barrier.",
+      "zh": "温暖的微笑能迅速打破社交隔阂。"
     }
   ],
   "basically": [
@@ -653,6 +681,12 @@
       "zh": "短暂的停顿后，他继续讲他的故事。"
     }
   ],
+  "broad": [
+    {
+      "en": "The balcony offers a broad view of the quiet harbor.",
+      "zh": "阳台能一览宁静港湾的开阔景色。"
+    }
+  ],
   "buck": [
     {
       "en": "Can you lend me ten bucks?",
@@ -727,6 +761,10 @@
     {
       "en": "Their ad campaign was a big success.",
       "zh": "他们的广告宣传活动非常成功。"
+    },
+    {
+      "en": "Volunteers launched a tree-planting campaign along the river.",
+      "zh": "志愿者在河畔发起了植树活动。"
     }
   ],
   "capability": [
@@ -911,6 +949,20 @@
       "zh": "他因英勇而受到表彰。"
     }
   ],
+  "civil": [
+    {
+      "en": "Civil engineers designed the new suspension bridge.",
+      "zh": "土木工程师设计了这座新的悬索桥。"
+    },
+    {
+      "en": "Please keep the debate calm and civil.",
+      "zh": "请保持讨论冷静且有礼貌。"
+    },
+    {
+      "en": "The town hall hosts civil weddings on Saturdays.",
+      "zh": "市政厅每周六举办民事婚礼。"
+    }
+  ],
   "classic": [
     {
       "en": "This movie is a classic.",
@@ -939,6 +991,10 @@
     {
       "en": "He was diagnosed with clinical depression.",
       "zh": "他被诊断出患有临床抑郁症。"
+    },
+    {
+      "en": "The new clinic provides clear clinical guidance for patients.",
+      "zh": "新诊所为患者提供清晰的临床指导。"
     }
   ],
   "coalition": [
@@ -1411,6 +1467,12 @@
       "zh": "很多年轻人不喜欢公司生活。"
     }
   ],
+  "corporation": [
+    {
+      "en": "The logistics corporation opened a green warehouse near the port.",
+      "zh": "这家物流公司在港口附近启用了绿色仓库。"
+    }
+  ],
   "correspondent": [
     {
       "en": "She is a foreign correspondent in Paris.",
@@ -1431,6 +1493,10 @@
     {
       "en": "I'm a terrible correspondent; I never answer letters.",
       "zh": "我很不擅长写信，从来不回信。"
+    },
+    {
+      "en": "The science correspondent explained the eclipse in plain terms.",
+      "zh": "科学记者用通俗的语言解释了日食现象。"
     }
   ],
   "council": [
@@ -1541,6 +1607,10 @@
     {
       "en": "A film crew is shooting on our street.",
       "zh": "一个摄制组正在我们街上拍摄。"
+    },
+    {
+      "en": "The stage crew changed the lighting between scenes.",
+      "zh": "舞台工作人员在换场间隙调整了灯光。"
     }
   ],
   "criteria": [
@@ -1655,6 +1725,10 @@
     {
       "en": "This is the hottest summer in a decade.",
       "zh": "这是十年来最热的夏天。"
+    },
+    {
+      "en": "Battery technology improved rapidly over the past decade.",
+      "zh": "电池技术在过去十年里进步神速。"
     }
   ],
   "deck": [
@@ -1731,6 +1805,10 @@
     {
       "en": "Look up the definition in a dictionary.",
       "zh": "在词典里查一下这个定义。"
+    },
+    {
+      "en": "High-definition cameras capture tiny details on leaves.",
+      "zh": "高清相机能捕捉到树叶上的微小细节。"
     }
   ],
   "delivery": [
@@ -1779,6 +1857,10 @@
     {
       "en": "The results demonstrate that the plan works.",
       "zh": "结果证明这个计划行得通。"
+    },
+    {
+      "en": "The chef will demonstrate how to fold dumplings neatly.",
+      "zh": "厨师将示范如何把饺子包得整齐好看。"
     }
   ],
   "demonstration": [
@@ -1835,6 +1917,14 @@
     {
       "en": "We must stop the destruction of the rainforest.",
       "zh": "我们必须阻止对雨林的破坏。"
+    },
+    {
+      "en": "Careful forestry prevents the destruction of wildlife habitats.",
+      "zh": "科学的林业管理可以防止野生动物栖息地遭到破坏。"
+    },
+    {
+      "en": "Coastal reefs help reduce wave destruction during typhoons.",
+      "zh": "海岸珊瑚礁有助于减轻台风期间海浪造成的破坏。"
     }
   ],
   "detect": [
@@ -2095,6 +2185,10 @@
     {
       "en": "Domestic sales rose by ten percent.",
       "zh": "国内销售额增长了百分之十。"
+    },
+    {
+      "en": "The train line connects major domestic tourist destinations.",
+      "zh": "这条铁路连接了国内主要的旅游目的地。"
     }
   ],
   "dominate": [
@@ -2765,6 +2859,10 @@
     {
       "en": "Children need exposure to different cultures.",
       "zh": "孩子们需要接触不同的文化。"
+    },
+    {
+      "en": "Long exposure photography turns flowing water into silk.",
+      "zh": "长曝光摄影能把流动的溪水拍得如丝绸般柔滑。"
     }
   ],
   "extensive": [
@@ -2965,10 +3063,20 @@
       "zh": "这家慈善机构建了一座纪念花园来缅怀创始人。"
     }
   ],
+  "framework": [
+    {
+      "en": "The syllabus provides a clear framework for self-study.",
+      "zh": "教学大纲为自学提供了清晰的框架。"
+    }
+  ],
   "fund": [
     {
       "en": "The school is raising funds for a new library.",
       "zh": "学校正在为新图书馆筹集资金。"
+    },
+    {
+      "en": "Local sponsors helped fund the youth orchestra tour.",
+      "zh": "当地赞助商资助了青年交响乐团的巡演。"
     }
   ],
   "gang": [
@@ -2983,6 +3091,10 @@
     {
       "en": "Gang violence is a problem in some cities.",
       "zh": "帮派暴力是一些城市的问题。"
+    },
+    {
+      "en": "A lively gang of kids raced kites across the meadow.",
+      "zh": "一群活泼的孩子在草地上比赛放风筝。"
     }
   ],
   "gap": [
@@ -3149,6 +3261,10 @@
     {
       "en": "A local historian showed us around.",
       "zh": "一位当地历史学者带我们参观。"
+    },
+    {
+      "en": "The art historian restored the faded dates on the scroll.",
+      "zh": "艺术史学家考证还原了古画卷上褪色的年份。"
     }
   ],
   "historical": [
@@ -3733,6 +3849,10 @@
     {
       "en": "The slight speed gain does not justify the extra cost.",
       "zh": "这一点速度提升不足以抵消额外的成本。"
+    },
+    {
+      "en": "Clear data helped justify building an extra bike lane.",
+      "zh": "清晰的数据为增设自行车道提供了充分依据。"
     }
   ],
   "kin": [
@@ -3895,6 +4015,10 @@
     {
       "en": "The legislation was passed by a large majority.",
       "zh": "这项法案以压倒性多数获得通过。"
+    },
+    {
+      "en": "Clean-water legislation helped bring fish back to the river.",
+      "zh": "洁净水立法让鱼群重新回到了这条河流。"
     }
   ],
   "liberal": [
@@ -3921,6 +4045,12 @@
     {
       "en": "She gave a liberal donation to the local children library.",
       "zh": "她向当地儿童图书馆慷慨捐赠了一笔款项。"
+    }
+  ],
+  "lifetime": [
+    {
+      "en": "This sturdy cast-iron pan can last a lifetime.",
+      "zh": "这口结实的铸铁锅能用上一辈子。"
     }
   ],
   "limited": [
@@ -4007,6 +4137,12 @@
     {
       "en": "The bakery launched a creative marketing campaign for autumn.",
       "zh": "这家面包店在秋季推出了颇具创意的营销活动。"
+    }
+  ],
+  "mass": [
+    {
+      "en": "Bright tulips formed a colorful mass across the hillside.",
+      "zh": "鲜艳的郁金香在山坡上连成一片绚丽的花海。"
     }
   ],
   "meanwhile": [
@@ -4205,6 +4341,10 @@
     {
       "en": "The company reported higher net profit this quarter.",
       "zh": "该公司本季度报告了更高的净利润。"
+    },
+    {
+      "en": "The tennis ball clipped the top of the net and bounced over.",
+      "zh": "网球擦过球网顶部弹了过去。"
     }
   ],
   "nevertheless": [
@@ -4457,6 +4597,10 @@
     {
       "en": "Press pause, I need to get some water.",
       "zh": "按一下暂停，我去倒点水。"
+    },
+    {
+      "en": "Take a brief pause to stretch your shoulders every hour.",
+      "zh": "每小时稍微停顿一下，伸展伸展肩膀。"
     }
   ],
   "payment": [
@@ -4497,6 +4641,14 @@
     {
       "en": "There is a penalty for returning books late.",
       "zh": "还书晚了要罚款。"
+    },
+    {
+      "en": "Early repayment carries no extra penalty under this contract.",
+      "zh": "根据这份合同，提前还款不会产生额外违约金。"
+    },
+    {
+      "en": "The referee awarded a penalty kick in the final minute.",
+      "zh": "裁判在最后一分钟判罚了一记点球。"
     }
   ],
   "perceive": [
@@ -4621,6 +4773,10 @@
     {
       "en": "The city plans to phase out old street lamps by next year.",
       "zh": "市政府计划在明年之前逐步淘汰老旧路灯。"
+    },
+    {
+      "en": "The garden enters its brightest blooming phase in May.",
+      "zh": "这座花园在五月迎来最灿烂的花期。"
     }
   ],
   "physician": [
@@ -4641,6 +4797,10 @@
     {
       "en": "Police discovered a plot to rob the bank.",
       "zh": "警方发现了一个抢银行的阴谋。"
+    },
+    {
+      "en": "The students used graph paper to plot the temperature curve.",
+      "zh": "学生们用方格纸绘制温度变化曲线。"
     }
   ],
   "politically": [
@@ -4709,6 +4869,10 @@
     {
       "en": "Smoking poses a serious risk to health.",
       "zh": "吸烟对健康构成严重威胁。"
+    },
+    {
+      "en": "Sudden fog can pose a challenge for mountain hikers.",
+      "zh": "突如其来的大雾会给登山者带来挑战。"
     }
   ],
   "possess": [
@@ -4721,6 +4885,10 @@
     {
       "en": "This idea has great potential.",
       "zh": "这个想法很有潜力。"
+    },
+    {
+      "en": "Tidal power holds huge potential for coastal islands.",
+      "zh": "潮汐能对海岛地区蕴藏着巨大潜力。"
     }
   ],
   "potentially": [
@@ -4795,6 +4963,10 @@
     {
       "en": "We must preserve the old buildings.",
       "zh": "我们必须保护这些老建筑。"
+    },
+    {
+      "en": "Glass jars help preserve homemade jam through winter.",
+      "zh": "玻璃罐有助于把自制果酱保存整个冬天。"
     }
   ],
   "presidential": [
@@ -5099,6 +5271,12 @@
       "zh": "这是一份免费的月刊。"
     }
   ],
+  "pursue": [
+    {
+      "en": "After graduation, she moved south to pursue landscape photography.",
+      "zh": "毕业后，她搬去南方追寻风光摄影梦想。"
+    }
+  ],
   "quote": [
     {
       "en": "The carpenter sent a clear quote for the bookshelves.",
@@ -5117,6 +5295,14 @@
     {
       "en": "Schools encourage mutual respect across racial lines.",
       "zh": "学校倡导跨越种族界限的相互尊重。"
+    },
+    {
+      "en": "The festival welcomes families from diverse racial backgrounds.",
+      "zh": "这个节日欢迎来自不同种族背景的家庭。"
+    },
+    {
+      "en": "Fair policies promote racial harmony across the neighborhood.",
+      "zh": "公平的政策促进了社区的种族和谐。"
     }
   ],
   "radical": [
@@ -5263,6 +5449,10 @@
     {
       "en": "Christmas is a religious holiday for many people.",
       "zh": "对许多人来说，圣诞节是一个宗教节日。"
+    },
+    {
+      "en": "The museum displays ancient religious sculptures from the Silk Road.",
+      "zh": "博物馆展出了来自丝绸之路的古代宗教雕塑。"
     }
   ],
   "representation": [
@@ -5351,12 +5541,22 @@
     {
       "en": "Take the path of least resistance.",
       "zh": "选择阻力最小的那条路。"
+    },
+    {
+      "en": "Smooth boat hulls reduce water resistance and save fuel.",
+      "zh": "光滑的船体能够减小水流阻力并节省燃料。"
     }
   ],
   "resolution": [
     {
       "en": "Peaceful talks led to a swift resolution of the dispute.",
       "zh": "和平谈判促使这场争端迅速得到解决。"
+    }
+  ],
+  "resort": [
+    {
+      "en": "The snowy mountain resort opens its ski slopes in December.",
+      "zh": "这座雪山度假村在十二月开放滑雪道。"
     }
   ],
   "respondent": [
@@ -5407,6 +5607,10 @@
     {
       "en": "A good sleep will restore your energy.",
       "zh": "好好睡一觉能恢复你的精力。"
+    },
+    {
+      "en": "Craftsmen spent months to restore the antique wooden clock.",
+      "zh": "工匠们花了好几个月修复这座古董木钟。"
     }
   ],
   "retain": [
@@ -5499,6 +5703,10 @@
     {
       "en": "We sampled the local food on our trip.",
       "zh": "我们在旅途中品尝了当地的食物。"
+    },
+    {
+      "en": "The baker handed out a warm bread sample near the counter.",
+      "zh": "面包师在柜台旁分发温热的面包试吃块。"
     }
   ],
   "satisfaction": [
@@ -5749,6 +5957,16 @@
     {
       "en": "Spring rain sent green shoots shooting up from the soil.",
       "zh": "春雨让嫩芽从土里冒了出来。"
+    }
+  ],
+  "shortly": [
+    {
+      "en": "The ferry will depart shortly from the south pier.",
+      "zh": "渡轮很快将从南码头启航。"
+    },
+    {
+      "en": "A bright rainbow appeared shortly after the summer shower.",
+      "zh": "夏日阵雨刚过不久，天边就出现了一道彩虹。"
     }
   ],
   "significance": [
@@ -6229,6 +6447,12 @@
       "zh": "你一定会喜欢秋天的风景。"
     }
   ],
+  "surgery": [
+    {
+      "en": "Modern eye surgery takes less than twenty minutes.",
+      "zh": "现代眼科手术不到二十分钟就能完成。"
+    }
+  ],
   "surprising": [
     {
       "en": "The quiet village has a surprising number of bookshops.",
@@ -6243,6 +6467,10 @@
     {
       "en": "We surveyed five hundred students about their sleep.",
       "zh": "我们调查了五百名学生的睡眠情况。"
+    },
+    {
+      "en": "We climbed the lighthouse to survey the sunlit bay.",
+      "zh": "我们登上灯塔俯瞰阳光明媚的海湾。"
     }
   ],
   "sustain": [
@@ -6485,6 +6713,10 @@
     {
       "en": "She agreed to testify against her boss.",
       "zh": "她同意出庭指证她的老板。"
+    },
+    {
+      "en": "Golden leaves testify that autumn has finally arrived.",
+      "zh": "金黄的落叶印证着秋天终于来了。"
     }
   ],
   "testimony": [
@@ -6543,6 +6775,10 @@
     {
       "en": "It was raining; therefore, we stayed at home.",
       "zh": "当时在下雨，所以我们待在家里。"
+    },
+    {
+      "en": "The bridge is narrow; therefore, large trucks take the ring road.",
+      "zh": "这座桥很窄，因此大货车都绕行环路。"
     }
   ],
   "tissue": [
@@ -6885,6 +7121,10 @@
     {
       "en": "The coast guard searched the vessel.",
       "zh": "海岸警卫队搜查了这艘船。"
+    },
+    {
+      "en": "The potter shaped a tall clay vessel on the spinning wheel.",
+      "zh": "陶艺师在转盘上拉出一个高挑的陶罐。"
     }
   ],
   "veteran": [
@@ -6903,6 +7143,10 @@
     {
       "en": "He is a veteran of many marathons.",
       "zh": "他是跑过很多次马拉松的老手。"
+    },
+    {
+      "en": "The veteran coach shared simple tips with the young runners.",
+      "zh": "经验丰富的老教练向年轻跑者分享了实用技巧。"
     }
   ],
   "via": [
@@ -6997,6 +7241,12 @@
     {
       "en": "She knows virtually nothing about cooking.",
       "zh": "她对做饭几乎一窍不通。"
+    }
+  ],
+  "virus": [
+    {
+      "en": "Washing hands regularly helps prevent seasonal flu viruses.",
+      "zh": "勤洗手有助于预防季节性流感病毒。"
     }
   ],
   "visible": [
@@ -7109,6 +7359,10 @@
     {
       "en": "The software is vulnerable to attacks.",
       "zh": "这个软件容易受到攻击。"
+    },
+    {
+      "en": "Young seedlings are vulnerable to sudden spring frost.",
+      "zh": "幼苗很容易受到春寒霜冻的影响。"
     }
   ],
   "wage": [
@@ -7187,12 +7441,20 @@
     {
       "en": "Tourists gathered on the ridge to witness the solar eclipse.",
       "zh": "游客们聚集在山脊上见证日食奇观。"
+    },
+    {
+      "en": "Early risers can witness pink clouds glowing over the lake.",
+      "zh": "早起的人能目睹湖面上泛起的粉色朝霞。"
     }
   ],
   "zone": [
     {
       "en": "This is a no-parking zone.",
       "zh": "这是禁止停车区。"
+    },
+    {
+      "en": "Pedestrians enjoy strolling through the car-free shopping zone.",
+      "zh": "行人喜欢在无车步行商业区悠闲漫步。"
     }
   ]
 }
