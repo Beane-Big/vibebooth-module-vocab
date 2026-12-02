@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import wave
@@ -10,13 +11,32 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 WIDTH, HEIGHT = 1080, 1920
 SAMPLE_RATE = 24000
-# 例句逐词拼读与单词中文释义稍微放慢语速，避免听起来急促。
+# 例句逐词拼读稍微放慢语速，避免听起来急促。
 SPELL_SPEED = 0.85
 SPELL_GAP = 0.38
-WORD_ZH_SPEED = 0.9
+POS_RE = re.compile(r"^[a-z]+\.\s*")
+ZH_UNIT_RE = re.compile(r"[\u3400-\u9fffA-Za-z0-9]")
 FFMPEG = os.environ.get("VIDEO_FFMPEG", "ffmpeg")
 FFPROBE = os.environ.get("VIDEO_FFPROBE", "ffprobe")
 FONT_DIR = Path(os.environ.get("VIDEO_FONT_DIR", "/usr/share/fonts/noto"))
+
+
+def zh_speed_for(page):
+    """单词页中文释义按实词字数阶梯提速，与前端 Player.tsx 的 zhRateFor 保持完全一致。"""
+    if page["example"] >= 0:
+        return 1.0
+    parts = [POS_RE.sub("", item).strip() for item in page["word"].get("zh") or []]
+    text = "；".join(p for p in parts if p)
+    n = len(ZH_UNIT_RE.findall(text))
+    if n <= 2:
+        return 1.2
+    if n <= 4:
+        return 1.15
+    if n <= 6:
+        return 1.1
+    if n <= 10:
+        return 1.05
+    return 1.0
 
 
 def font(size, *, bold=False, cjk=False):
@@ -167,7 +187,7 @@ def render_page():
     chinese,normal,*tokens = page["audio"]
     normal = pcm(normal)
     pause = silence(max(0.3,len(normal)/(2*SAMPLE_RATE)))
-    zh_speed = WORD_ZH_SPEED if page["example"] < 0 else 1.0
+    zh_speed = zh_speed_for(page)
     audio = pcm(chinese, speed=zh_speed)+silence(0.25)+normal+pause
     if page["example"] >= 0:
         audio += silence(SPELL_GAP).join(pcm(token, speed=SPELL_SPEED) for token in tokens)+pause
