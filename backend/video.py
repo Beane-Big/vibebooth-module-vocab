@@ -22,21 +22,21 @@ FONT_DIR = Path(os.environ.get("VIDEO_FONT_DIR", "/usr/share/fonts/noto"))
 
 
 def zh_speed_for(page):
-    """单词页中文释义按实词字数阶梯提速，与前端 Player.tsx 的 zhRateFor 保持完全一致。"""
+    """单词页中文释义按实词字数阶梯提速，例句中文略放缓至 0.93×，与前端 Player.tsx 的 zhRateFor 保持完全一致。"""
     if page["example"] >= 0:
-        return 1.0
+        return 0.93
     parts = [POS_RE.sub("", item).strip() for item in page["word"].get("zh") or []]
     text = "；".join(p for p in parts if p)
     n = len(ZH_UNIT_RE.findall(text))
     if n <= 2:
-        return 1.2
+        return 1.3
     if n <= 4:
-        return 1.15
+        return 1.24
     if n <= 6:
-        return 1.1
+        return 1.18
     if n <= 10:
-        return 1.05
-    return 1.0
+        return 1.12
+    return 1.06
 
 
 def font(size, *, bold=False, cjk=False):
