@@ -29,8 +29,22 @@ os.makedirs(zh_dir, exist_ok=True)
 for small_file in ("tokens.txt", "date-zh.fst", "number-zh.fst", "phone-zh.fst"):
     shutil.copy2(os.path.join(assets_dir, small_file), os.path.join(zh_dir, small_file))
 
+cache_dir = os.environ.get("ZH_CACHE_DIR", "").strip()
+if cache_dir:
+    os.makedirs(cache_dir, exist_ok=True)
+
 for big_file in ("model.onnx", "voices.bin", "lexicon-us-en.txt", "lexicon-zh.txt"):
-    download(f"{endpoint}/{REPO}/resolve/main/{big_file}", f"{zh_dir}/{big_file}")
+    url = f"{endpoint}/{REPO}/resolve/main/{big_file}"
+    dest = f"{zh_dir}/{big_file}"
+    if cache_dir:
+        cached = os.path.join(cache_dir, big_file)
+        if os.path.exists(cached) and os.path.getsize(cached) > 0:
+            print(f"命中构建缓存 {cached}", flush=True)
+        else:
+            download(url, cached)
+        shutil.copy2(cached, dest)
+    else:
+        download(url, dest)
 
 # 1. 修复 lexicon-zh.txt 中名词性“*地”结尾被标成轻声（ㄉ ㄧ 5）的问题（如土地、当地、基地、目的地等）。
 lex_zh_path = f"{zh_dir}/lexicon-zh.txt"
