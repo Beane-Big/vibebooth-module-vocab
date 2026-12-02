@@ -11,12 +11,12 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
  && CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags="-s -w" -o /out/fetch ./cmd/fetch
 # 在 build 阶段（golang:1.26-alpine 自带根证书）拉取离线中文音频包，并用 BuildKit 缓存挂载支持 HTTP Range 断点续传：
 # 即使首次网络慢被构建器超时中止，重试时也会从已下载字节继续，且后续改业务代码命中 SHA256 直接秒过。
-ARG ZH_AUDIO_URL=https://github.com/Beane-Big/vibebooth-module-vocab/releases/download/zh-audio-v1/zh-audio.db
-ARG ZH_AUDIO_SHA256=b63b205f57b4097e6fbc63d09031fb73d071f2313092ed7ce02dff4958894f21
+ARG ZH_AUDIO_URL=https://github.com/Beane-Big/vibebooth-module-vocab/releases/download/zh-audio-v2/zh-audio.db
+ARG ZH_AUDIO_SHA256=f91d59a47beded2dc5fc900d15bdb54d9835916a38e57f9726349a1c10bc254f
 RUN --mount=type=cache,target=/cache/vocab,sharing=locked \
     mkdir -p /out/vocab \
  && if [ -n "$ZH_AUDIO_URL" ]; then \
-      /out/fetch -cache /cache/vocab/zh-audio.db.part -sha256 "$ZH_AUDIO_SHA256" -out /out/vocab/zh-audio.db "$ZH_AUDIO_URL"; \
+      /out/fetch -cache "/cache/vocab/zh-audio-${ZH_AUDIO_SHA256}.part" -sha256 "$ZH_AUDIO_SHA256" -out /out/vocab/zh-audio.db "$ZH_AUDIO_URL"; \
     fi
 
 FROM alpine:3.22
