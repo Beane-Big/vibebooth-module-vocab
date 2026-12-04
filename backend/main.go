@@ -42,14 +42,8 @@ func main() {
 
 	api := http.NewServeMux()
 	newHandlers(deck, dict, store).register(api)
-	speech := newSpeaker(env("TTS_URL", "http://vocab-tts:8880"), filepath.Join(dataDir, "tts"), deck, dict)
+	speech := newSpeaker(env("TTS_URL", "http://tts-backend:8000"), deck, dict)
 	speech.register(api)
-	exporter := &videoExporter{deck: deck, speech: speech, db: store.db, dir: filepath.Join(dataDir, "videos")}
-	if err := exporter.initialize(); err != nil {
-		slog.Error("恢复视频导出历史失败", "err", err)
-		os.Exit(1)
-	}
-	exporter.register(api)
 	for _, add := range routes {
 		add(api)
 	}
@@ -66,6 +60,7 @@ func main() {
 	mux.HandleFunc("GET /api/vocab/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	registerExt(mux, deck)
 	mux.Handle("/api/vocab/", guard(api))
 
 	srv := &http.Server{Addr: ":8000", Handler: mux, ReadHeaderTimeout: 10 * time.Second}

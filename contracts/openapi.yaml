@@ -1,0 +1,40 @@
+openapi: 3.1.0
+info:
+  title: Vibebooth Vocab External API
+  version: 1.0.0
+  description: 仅限平台内部网络（http://vocab-backend:8000）供其他模块（如 vidcraft）只读拉取词库。
+paths:
+  /api/vocab/ext/v1/deck:
+    get:
+      summary: 获取词库概览与总词数
+      responses:
+        "200":
+          description: 词库信息
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  total: { type: integer }
+  /api/vocab/ext/v1/words:
+    get:
+      summary: 按序号范围获取词条及例句
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: { type: integer, default: 1 }
+        - name: count
+          in: query
+          required: false
+          schema: { type: integer, default: 20, maximum: 200 }
+      responses:
+        "200":
+          description: 词条列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object }
