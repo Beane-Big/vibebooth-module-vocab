@@ -18,9 +18,10 @@ paths:
                   id: { type: string }
                   name: { type: string }
                   total: { type: integer }
+                  rev: { type: string }
   /api/vocab/ext/v1/words:
     get:
-      summary: 按序号范围获取词条及例句
+      summary: 按序号范围或单词列表获取词条及例句
       parameters:
         - name: from
           in: query
@@ -30,6 +31,11 @@ paths:
           in: query
           required: false
           schema: { type: integer, default: 20, maximum: 200 }
+        - name: words
+          in: query
+          required: false
+          description: 逗号分隔的单词列表（传入时优先按单词匹配，最多返回 200 条）
+          schema: { type: string }
       responses:
         "200":
           description: 词条列表
