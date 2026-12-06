@@ -743,6 +743,101 @@ func TestVideoDefaultsSync(t *testing.T) {
 	}
 }
 
+// 验证失败或终止的任务点击重做时，会从当前词库刷新词条与例句（避免升级修复词库后仍复用坏掉的旧快照）；
+// 已过期（曾经成片）的任务重做仍保留历史词表快照。
+func TestVideoRetryFailedRefreshesDeckWords(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	store, err := OpenStore(filepath.Join(t.TempDir(), "video.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+
+	var seen []string
+	tts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Text, Voice string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seen = append(seen, body.Text)
+		w.Write([]byte("fake-mp3"))
+	}))
+	defer tts.Close()
+
+	updatedDeck := &Deck{Words: []Word{{
+		N:  1,
+		W:  "cool",
+		Zh: []string{"a. 凉爽的"},
+		Ex: []Example{
+			{En: "The morning air felt fresh and cool.", Zh: "清晨的空气清新而凉爽。"},
+			{En: "Do you think of me as a cool guy?", Zh: "你觉得我是个酷哥吗？"},
+		},
+	}}}
+	speech := newSpeaker(tts.URL, filepath.Join(t.TempDir(), "tts"), updatedDeck, Dict{})
+	dir := t.TempDir()
+	v := &videoExporter{deck: updatedDeck, speech: speech, db: store.db, dir: dir}
+	if err = v.initialize(); err != nil {
+		t.Fatal(err)
+	}
+
+	staleWord := &Word{
+		N:  1,
+		W:  "cool",
+		Zh: []string{"a. 凉爽的"},
+		Ex: []Example{
+			{En: "The Baha'i Faith is a very cool religion.", Zh: "巴哈伊信仰是个很棒的宗教。"},
+			{En: "Do you think of me as a cool guy?", Zh: "你觉得我是个酷哥吗？"},
+		},
+	}
+	v.jobs = []*videoJob{
+		{videoStatus: videoStatus{State: "failed"}, ID: 2, From: 1, Count: 1, Words: []*Word{staleWord}, dir: filepath.Join(dir, "2")},
+		{videoStatus: videoStatus{State: "expired"}, ID: 1, From: 1, Count: 1, Words: []*Word{staleWord}, dir: filepath.Join(dir, "1")},
+	}
+
+	renderer := filepath.Join(t.TempDir(), "fake-renderer.py")
+	script := "import pathlib, sys\nif sys.argv[1] == 'join': pathlib.Path('video.mp4').write_bytes(b'mp4')\n"
+	if err = os.WriteFile(renderer, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VIDEO_RENDERER", renderer)
+
+	waitDone := func() {
+		v.mu.Lock()
+		done := v.done
+		v.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+	}
+
+	// 重做失败任务（ID 2）：必须用新词库例句，不再发送旧快照里的 baha'i。
+	retryFailed := httptest.NewRecorder()
+	v.start(retryFailed, httptest.NewRequest(http.MethodPost, "/api/vocab/video", strings.NewReader(`{"retryID":2}`)))
+	if retryFailed.Code != http.StatusAccepted {
+		t.Fatalf("retry failed job: %d %s", retryFailed.Code, retryFailed.Body)
+	}
+	waitDone()
+	for _, text := range seen {
+		if strings.Contains(strings.ToLower(text), "baha'i") {
+			t.Fatalf("retrying failed job still used stale snapshot text: %q", text)
+		}
+	}
+	if v.jobs[0].Words[0].Ex[0].En != "The morning air felt fresh and cool." {
+		t.Fatalf("retrying failed job did not refresh word snapshot: %+v", v.jobs[0].Words[0].Ex[0])
+	}
+
+	// 重做已过期任务（ID 1）：仍保留旧快照，不改变曾经成片的词表内容。
+	retryExpired := httptest.NewRecorder()
+	v.start(retryExpired, httptest.NewRequest(http.MethodPost, "/api/vocab/video", strings.NewReader(`{"retryID":1}`)))
+	if retryExpired.Code != http.StatusAccepted {
+		t.Fatalf("retry expired job: %d %s", retryExpired.Code, retryExpired.Body)
+	}
+	waitDone()
+	if v.jobs[0].Words[0].Ex[0].En != "The Baha'i Faith is a very cool religion." {
+		t.Fatalf("retrying expired job should keep snapshot, got %+v", v.jobs[0].Words[0].Ex[0])
+	}
+}
+
 
 
 

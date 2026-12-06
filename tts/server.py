@@ -121,7 +121,13 @@ def english_phonemes(text: str, british: bool) -> tuple[str, bool]:
         phonemes = overrides[low]
     else:
         phonemes, _ = g2p[british](text)
-        if not phonemes:
+        if (not phonemes or not phonemes.strip()) and any(ch.isalnum() for ch in text):
+            # spaCy 小模型（尤其是 3.7.1）偶发将含撇号专名或数字（如 baha'i、00）误标为 NFP 标点，
+            # 导致 misaki 直接返回空音素而跳过内置 fallback；此处显式回退 espeak-ng 兜底。
+            fallback = g2p[british].fallback
+            if fallback is not None:
+                phonemes, _ = fallback(en.MToken(text=text, tag="NN", whitespace=""))
+        if not phonemes or not phonemes.strip():
             raise ValueError(f"English G2P produced no phonemes for {text!r}")
         if single_word and "ˈ" not in phonemes and any(c in ENGLISH_VOWELS for c in phonemes):
             # 孤立功能词（they、he、we、you、to、for、of、go、with 等）在词典中无主重音，

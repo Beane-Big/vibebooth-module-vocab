@@ -7,10 +7,30 @@
   "tatoeba:3531304": { "en": "The children protested when bedtime came early.", "zh": "提前到睡觉时间时，孩子们表示反对。" },
   "tatoeba:8505163": {
     "cool": { "en": "The morning air felt fresh and cool.", "zh": "清晨的空气清新而凉爽。" },
-    "faith": { "en": "She kept her faith in the plan.", "zh": "她一直对这个计划抱有信心。" },
+    "faith": { "en": "They negotiated in good faith to reach an agreement.", "zh": "他们本着诚意谈判，以达成协议。" },
     "religion": { "en": "Every country has its own history and religion.", "zh": "每个国家都有自己的历史和宗教。" }
   },
+  "tatoeba:13014545": { "en": "The museum displays art inspired by ancient religion.", "zh": "博物馆展出了受古代宗教启发的艺术品。" },
   "tatoeba:326009": { "en": "For example, you can walk for ten minutes after dinner.", "zh": "例如，你可以在晚饭后散步十分钟。" },
   "tatoeba:323079": { "en": "Can you wake me up at seven tomorrow?", "zh": "你明天七点能叫我起床吗？" },
-  "tatoeba:73172": { "en": "I'm afraid he won't be here until noon.", "zh": "恐怕他要到中午才能到这里。" }
+  "tatoeba:73172": { "en": "I'm afraid he won't be here until noon.", "zh": "恐怕他要到中午才能到这里。" },
+  "tatoeba:408158": { "en": "Pandas are native to central China.", "zh": "大熊猫原产于中国中部。" },
+  "tatoeba:6151843": {
+    "creature": { "en": "Every living creature needs clean water to survive.", "zh": "每一种生物都需要干净的水才能生存。" },
+    "series": { "en": "The museum is hosting a series of weekend lectures.", "zh": "博物馆正在举办一系列周末讲座。" }
+  },
+  "tatoeba:415427": { "en": "A radical shift in weather caught the farmers by surprise.", "zh": "天气的剧烈变化让农民们措手不及。" },
+  "tatoeba:138747": { "en": "Rub your hands together to keep them warm.", "zh": "搓搓双手来保暖。" },
+  "tatoeba:2169937": { "en": "Researchers hope to discover a safer way to store energy.", "zh": "研究人员希望发现一种更安全的储能方法。" },
+  "tatoeba:611489": {
+    "date": { "en": "Let's set a date for the family picnic.", "zh": "我们定一个家庭野餐的日期吧。" },
+    "page": { "en": "Please write your name at the top of the page.", "zh": "请把你的名字写在页面顶部。" }
+  },
+  "tatoeba:13983780": {
+    "code": { "en": "Enter the zip code before you send the package.", "zh": "寄包裹前请填写邮政编码。" },
+    "color": { "en": "This warm color makes the living room feel cozy.", "zh": "这种暖色调让客厅显得很舒适。" }
+  },
+  "tatoeba:6257186": { "en": "The children walk to school together every morning.", "zh": "孩子们每天早上一起步行去上学。" },
+  "tatoeba:6534861": { "en": "The professor explained the math problem clearly.", "zh": "教授把这道数学题讲得很清楚。" },
+  "tatoeba:14034682": { "en": "The county library stays open until eight on weekdays.", "zh": "县图书馆工作日开放到晚上八点。" }
 }

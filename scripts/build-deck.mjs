@@ -254,9 +254,9 @@ const unsafeExamplePatterns = [
   /(推特|脸书|油管|谷歌|维基百科|电报|暗网|\b(youtube|twitter|facebook|instagram|tiktok|whatsapp|telegram|google|reddit|netflix|wikipedia|wechat|douyin)\b)/i,
   /(他妈的|混蛋|蠢货|白痴|滚开|去死|闭嘴|婊子|瞎BB|不屌|找个毛|鬼话|\b(fuck|fucking|shit|bullshit|damn|bitch|bastard|asshole|crap|hell|shut up|idiot|moron)\b)/i,
 ];
-// 无论目标词是什么都过滤的怪异语料（Tatoeba 网站自夸、世界语口号、圣经古英语）。
+// 无论目标词是什么都过滤的怪异语料（Tatoeba 网站自夸、世界语口号、圣经古英语、以及会触发 G2P 空音素的巴哈伊/整点冒号写法）。
 const alwaysOddPatterns = [
-  /(\b(ye|thee|thou|thy|thine|hath|doth|tatoeba|esperanto)\b|世界语)/i,
+  /(\b(ye|thee|thou|thy|thine|hath|doth|tatoeba|esperanto)\b|世界语|\bbaha['’]?is?\b|巴哈伊|\b\d{1,2}:00\b)/i,
 ];
 // 对普通词过滤的不适宜主题（战争伤残暴力武器、死亡绝症车祸悲剧、犯罪虐待家暴霸凌歧视、酗酒吸烟抑郁厌世、宗教布道）。
 // 若目标词本身（forms）属于该主题词（如 war / death / cancer / crime），则允许其正常造句。

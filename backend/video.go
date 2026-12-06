@@ -393,7 +393,11 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 			for _, job := range v.jobs {
 				if job.ID == in.RetryID {
 					words = job.Words
-					// 重生成使用当前上传的素材，词表和名称仍复用历史快照。
+					// 失败或终止的任务从未成片；重做时按当前词库刷新词条与例句，避免升级修复词库后仍复用坏掉的旧快照。
+					if job.State == "failed" || job.State == "canceled" {
+						words = v.refreshWords(job)
+					}
+					// 重生成使用当前上传的素材，已成片/过期任务的词表和名称仍复用历史快照。
 					in.From = job.From
 					in.Count = job.Count
 					name = job.Name
@@ -504,6 +508,34 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, created[0])
+}
+
+func (v *videoExporter) refreshWords(job *videoJob) []*Word {
+	if job.From >= 1 && job.Count >= 1 && job.From+job.Count-1 <= len(v.deck.Words) {
+		fresh := v.deck.Range(job.From, job.Count)
+		valid := len(fresh) == job.Count
+		for _, w := range fresh {
+			if w.W == "" || len(w.Ex) < 2 {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return fresh
+		}
+	}
+	if len(job.Words) == 0 {
+		return nil
+	}
+	out := make([]*Word, len(job.Words))
+	for i, w := range job.Words {
+		if latest := v.deck.Get(w.W); latest != nil && len(latest.Ex) >= 2 {
+			out[i] = latest
+		} else {
+			out[i] = w
+		}
+	}
+	return out
 }
 
 func (v *videoExporter) prepareJobDirLocked(job *videoJob) error {
