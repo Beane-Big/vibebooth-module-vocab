@@ -4,5 +4,13 @@
   "tatoeba:13247751": { "en": "He had to defend his decision at the meeting.", "zh": "他不得不在会上为自己的决定辩护。" },
   "tatoeba:10251091": { "en": "The club has a democratic system for choosing its leader.", "zh": "这个俱乐部采用民主制度选出负责人。" },
   "tatoeba:13247804": { "en": "The members made the decision in a democratic way.", "zh": "成员们以民主的方式作出了决定。" },
-  "tatoeba:3531304": { "en": "The children protested when bedtime came early.", "zh": "提前到睡觉时间时，孩子们表示反对。" }
+  "tatoeba:3531304": { "en": "The children protested when bedtime came early.", "zh": "提前到睡觉时间时，孩子们表示反对。" },
+  "tatoeba:8505163": {
+    "cool": { "en": "The morning air felt fresh and cool.", "zh": "清晨的空气清新而凉爽。" },
+    "faith": { "en": "She kept her faith in the plan.", "zh": "她一直对这个计划抱有信心。" },
+    "religion": { "en": "Every country has its own history and religion.", "zh": "每个国家都有自己的历史和宗教。" }
+  },
+  "tatoeba:326009": { "en": "For example, you can walk for ten minutes after dinner.", "zh": "例如，你可以在晚饭后散步十分钟。" },
+  "tatoeba:323079": { "en": "Can you wake me up at seven tomorrow?", "zh": "你明天七点能叫我起床吗？" },
+  "tatoeba:73172": { "en": "I'm afraid he won't be here until noon.", "zh": "恐怕他要到中午才能到这里。" }
 }

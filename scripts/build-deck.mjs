@@ -377,7 +377,9 @@ async function main() {
     for (const c of [...scored, ...(extra[x.w] ?? []).map((e) => ({ ...e, extra: true }))]) {
       const zh = c.extra ? c.zh : toSimplified(cmn.get(pairs.get(c.id)));
       const src = c.extra ? "extra" : `tatoeba:${c.id}`;
-      const overridden = replacements[src];
+      const rawOverride = replacements[src];
+      const overridden = rawOverride && ("en" in rawOverride ? rawOverride : rawOverride[x.w]);
+      if (rawOverride && !overridden) continue;
       const finalEn = overridden ? overridden.en : c.en;
       const finalZh = overridden ? overridden.zh : zh;
       if (!c.extra && !overridden && isUnsafeExample(finalEn, finalZh, x.forms)) continue;
