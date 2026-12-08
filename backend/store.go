@@ -510,19 +510,30 @@ func loadCard(ctx context.Context, tx *sql.Tx, user, word string) (fsrs.Card, bo
 	return c, true, nil
 }
 
-// Due 是到今天结束为止该复习的词，最早到期的在前。
-func (s *Store) Due(ctx context.Context, user string, tz, limit int) ([]string, int, error) {
+// Due 是到今天结束为止该复习的词，最早到期的在前；known 非空时跳过词库里已经没有的词。
+func (s *Store) Due(ctx context.Context, user string, tz, limit int, known func(string) bool) ([]string, int, error) {
 	end := tomorrow(s.now(), tz)
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cards WHERE user_id = ? AND due < ?`, user, end).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT word FROM cards WHERE user_id = ? AND due < ? ORDER BY due LIMIT ?`, user, end, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT word FROM cards WHERE user_id = ? AND due < ? ORDER BY due`, user, end)
 	if err != nil {
 		return nil, 0, err
 	}
-	words, err := collect(rows)
-	return words, total, err
+	defer rows.Close()
+	words := []string{}
+	total := 0
+	for rows.Next() {
+		var w string
+		if err := rows.Scan(&w); err != nil {
+			return nil, 0, err
+		}
+		if known != nil && !known(w) {
+			continue
+		}
+		total++
+		if limit <= 0 || len(words) < limit {
+			words = append(words, w)
+		}
+	}
+	return words, total, rows.Err()
 }
 
 func collect(rows *sql.Rows) ([]string, error) {
@@ -750,16 +761,58 @@ type Stats struct {
 	Today   int `json:"today"`   // 今天作答次数
 }
 
-func (s *Store) Stats(ctx context.Context, user string, tz int) (Stats, error) {
+// Stats 统计首页数字；known 非空时，已学、待复习和错题本只计当前词库里仍存在的词。
+func (s *Store) Stats(ctx context.Context, user string, tz int, known func(string) bool) (Stats, error) {
 	var st Stats
 	end := tomorrow(s.now(), tz)
-	err := s.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM cards WHERE user_id = ?),
-		(SELECT COUNT(*) FROM cards WHERE user_id = ? AND due < ?),
-		(SELECT COUNT(*) FROM wrongs WHERE user_id = ? AND cleared_at IS NULL),
-		(SELECT COUNT(*) FROM answers WHERE user_id = ? AND at >= ?)`,
-		user, user, end, user, user, end.AddDate(0, 0, -1)).Scan(&st.Learned, &st.Due, &st.Wrong, &st.Today)
+	cardRows, err := s.db.QueryContext(ctx, `SELECT word, due FROM cards WHERE user_id = ?`, user)
 	if err != nil {
+		return st, err
+	}
+	for cardRows.Next() {
+		var w string
+		var due time.Time
+		if err := cardRows.Scan(&w, &due); err != nil {
+			cardRows.Close()
+			return st, err
+		}
+		if known != nil && !known(w) {
+			continue
+		}
+		st.Learned++
+		if due.Before(end) {
+			st.Due++
+		}
+	}
+	if err := cardRows.Err(); err != nil {
+		cardRows.Close()
+		return st, err
+	}
+	cardRows.Close()
+
+	wrongRows, err := s.db.QueryContext(ctx, `SELECT word FROM wrongs WHERE user_id = ? AND cleared_at IS NULL`, user)
+	if err != nil {
+		return st, err
+	}
+	for wrongRows.Next() {
+		var w string
+		if err := wrongRows.Scan(&w); err != nil {
+			wrongRows.Close()
+			return st, err
+		}
+		if known != nil && !known(w) {
+			continue
+		}
+		st.Wrong++
+	}
+	if err := wrongRows.Err(); err != nil {
+		wrongRows.Close()
+		return st, err
+	}
+	wrongRows.Close()
+
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM answers WHERE user_id = ? AND at >= ?`,
+		user, end.AddDate(0, 0, -1)).Scan(&st.Today); err != nil {
 		return st, err
 	}
 	// 连续天数：从今天（或昨天）往前数，每天都有作答才算。最多看一年。

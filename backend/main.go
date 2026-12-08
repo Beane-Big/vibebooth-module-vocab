@@ -109,7 +109,7 @@ func (h *handlers) register(api *http.ServeMux) {
 		if fail(w, err) {
 			return
 		}
-		stats, err := h.store.Stats(r.Context(), user, tz(r))
+		stats, err := h.store.Stats(r.Context(), user, tz(r), h.deck.Has)
 		if fail(w, err) {
 			return
 		}
@@ -122,7 +122,7 @@ func (h *handlers) register(api *http.ServeMux) {
 			if fail(w, err) {
 				return
 			}
-			last = map[string]any{"id": done[0].ID, "missed": len(missed)}
+			last = map[string]any{"id": done[0].ID, "missed": len(h.known(missed))}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"settings": st, "deck": map[string]any{"name": h.deck.Name, "total": len(h.deck.Words)},
@@ -355,7 +355,7 @@ func (h *handlers) register(api *http.ServeMux) {
 
 	// ---- 每日复习
 	api.HandleFunc("GET /api/vocab/review", func(w http.ResponseWriter, r *http.Request) {
-		words, total, err := h.store.Due(r.Context(), userID(r), tz(r), 200)
+		words, total, err := h.store.Due(r.Context(), userID(r), tz(r), 200, h.deck.Has)
 		if fail(w, err) {
 			return
 		}

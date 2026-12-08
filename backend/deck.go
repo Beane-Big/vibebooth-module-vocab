@@ -67,6 +67,9 @@ func LoadDeck(data []byte) (*Deck, error) {
 // Get 按单词取词条；词库更新后删掉的词返回 nil。
 func (d *Deck) Get(w string) *Word { return d.byW[w] }
 
+// Has 判断单词是否还在当前词库里。
+func (d *Deck) Has(w string) bool { return d.byW[w] != nil }
+
 // Lookup 按顺序取一组词，跳过词库里已经没有的。
 func (d *Deck) Lookup(ws []string) []*Word {
 	out := make([]*Word, 0, len(ws))
