@@ -2,6 +2,9 @@
 
 这是一个 Vibebooth 模块，遵循模块规范 `platform: 1`：https://github.com/Beane-Big/vibebooth/blob/main/docs/module-spec.md 。不符合规范时 `npm run pack` 会直接报错。下面是本模块自己的约定。
 
+- 学习选词通过 `backend/learning.go` 的词库清单完成。学习进度、错题、复习及历史作答使用原有单词键；切库只改下一次计划选词。
+- 视频与将来的 Vidcraft 对外接口使用经过内容筛查的核心词库，保留原有序号。学习朗读的允许文本来自全量学习词条，语音推理继续由语音服务承担。合并语音和视频拆分分支时，保留外部词库 API 的核心数据边界，并以对外实际返回的数据计算版本。用拆分分支的词库规则重新执行扩展数据构建及审查，确认两边的例句修订都生效。
+
 - 模块 id 是 `vocab`：页面在 `/apps/vocab/` 下，接口在 `/api/vocab/` 下，容器叫 `vocab-frontend` 和 `vocab-backend`。
 - 不要自己写网关路由标签、端口映射或网络，安装器会补上；`compose.yaml` 允许的字段见规范。
 - 图标只有一份：根目录的 `icon.svg`（`module.yaml` 里的 `icon`）。平台主页、浏览器页签和 iOS 添加到主屏幕都用它，构建前端时自动复制一份、再画成 iOS 用的 `apple-touch-icon.png`（React 和 Vue 由 `frontend/vite-icon.ts` 做并写进 `index.html`，纯静态页面由 `frontend/touch-icon.mjs` 做）。不要在 `frontend/` 里另放图标或手写图标链接；图标里不要用 `<text>`，文字先转成路径。

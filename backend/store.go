@@ -102,6 +102,7 @@ var migrations = []string{
 	`ALTER TABLE tests ADD COLUMN plan_id INTEGER NOT NULL DEFAULT 0`,
 	// 学这个计划一共花了几秒：翻卡片学习的时间（含再学一遍、错题学习、再次学习），退出或切到后台时不算。
 	`ALTER TABLE plans ADD COLUMN study_secs INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE plans ADD COLUMN deck_id TEXT NOT NULL DEFAULT 'core'`,
 }
 
 var ErrNotFound = errors.New("没有找到")
@@ -134,31 +135,37 @@ func OpenStore(path string) (*Store, error) {
 
 // Settings 是每个人自己的设置，前端整份读写。
 type Settings struct {
-	PlanWords  int     `json:"planWords"`  // 每个学习计划学几个词
-	StartN     int     `json:"startN"`     // 下一个计划从学习顺序的第几个词开始，0 表示从第一个没学过的词开始；用过一次就回到 0
-	Examples   int     `json:"examples"`   // 每个词几条例句，2–5
-	SentencePh bool    `json:"sentencePh"` // 例句下面显示整句音标
-	Accent     string  `json:"accent"`     // en-US 或 en-GB
-	Rate       float64 `json:"rate"`       // 朗读语速，0.5–1.5
-	WordRepeat int     `json:"wordRepeat"` // 自动播放时单词的英文读几遍，1–5（中文先读一遍）
-	SentRepeat int     `json:"sentRepeat"` // 自动播放时例句的英文读几遍，1–5
-	SpellOut   bool    `json:"spellOut"`   // 例句读第二遍时一个词一个词地读（拼读），读两遍以上才有
-	PauseBy    string  `json:"pauseBy"`    // 自动播放每句后停多久：audio 按这句英文朗读时长的倍数，fixed 按固定秒数
-	PauseRatio float64 `json:"pauseRatio"` // pauseBy 为 audio 时，停顿是朗读时长的几倍，0.5–2
-	AutoPause  float64 `json:"autoPause"`  // pauseBy 为 fixed 时停几秒，留给跟读
-	AutoZh     bool    `json:"autoZh"`     // 自动播放时读不读中文
-	Order      string  `json:"order"`      // 学习顺序：alpha 按字母、frq 按词频、random 随机打乱
-	ReviewMode string  `json:"reviewMode"` // 复习题型：listen、look 或 mix（轮换）
-	ReviewBy   string  `json:"reviewBy"`   // 复习怎么作答：choice 四选一，rate 看答案后四档自评
-	WrongClear int     `json:"wrongClear"` // 错题本里连续答对几次移出
+	DeckID     string         `json:"deckId"`
+	DeckStarts map[string]int `json:"deckStarts,omitempty"`
+	Guided     bool           `json:"guided"`
+	PlanWords  int            `json:"planWords"`  // 每个学习计划学几个词
+	StartN     int            `json:"startN"`     // 下一个计划从学习顺序的第几个词开始，0 表示从第一个没学过的词开始；用过一次就回到 0
+	Examples   int            `json:"examples"`   // 每个词几条例句，2–5
+	SentencePh bool           `json:"sentencePh"` // 例句下面显示整句音标
+	Accent     string         `json:"accent"`     // en-US 或 en-GB
+	Rate       float64        `json:"rate"`       // 朗读语速，0.5–1.5
+	WordRepeat int            `json:"wordRepeat"` // 自动播放时单词的英文读几遍，1–5（中文先读一遍）
+	SentRepeat int            `json:"sentRepeat"` // 自动播放时例句的英文读几遍，1–5
+	SpellOut   bool           `json:"spellOut"`   // 例句读第二遍时一个词一个词地读（拼读），读两遍以上才有
+	PauseBy    string         `json:"pauseBy"`    // 自动播放每句后停多久：audio 按这句英文朗读时长的倍数，fixed 按固定秒数
+	PauseRatio float64        `json:"pauseRatio"` // pauseBy 为 audio 时，停顿是朗读时长的几倍，0.5–2
+	AutoPause  float64        `json:"autoPause"`  // pauseBy 为 fixed 时停几秒，留给跟读
+	AutoZh     bool           `json:"autoZh"`     // 自动播放时读不读中文
+	Order      string         `json:"order"`      // 学习顺序：alpha 按字母、frq 按词频、random 随机打乱
+	ReviewMode string         `json:"reviewMode"` // 复习题型：listen、look 或 mix（轮换）
+	ReviewBy   string         `json:"reviewBy"`   // 复习怎么作答：choice 四选一，rate 看答案后四档自评
+	WrongClear int            `json:"wrongClear"` // 错题本里连续答对几次移出
 }
 
 func defaultSettings() Settings {
-	return Settings{PlanWords: 20, Examples: 2, SentencePh: true, Accent: "en-US", Rate: 0.9, WordRepeat: 2, SentRepeat: 3, SpellOut: true, PauseBy: "audio", PauseRatio: 1, AutoPause: 2, AutoZh: true, Order: "alpha", ReviewMode: "mix", ReviewBy: "choice", WrongClear: 3}
+	return Settings{DeckID: "core", PlanWords: 20, Examples: 2, SentencePh: true, Accent: "en-US", Rate: 0.9, WordRepeat: 2, SentRepeat: 3, SpellOut: true, PauseBy: "audio", PauseRatio: 1, AutoPause: 2, AutoZh: true, Order: "alpha", ReviewMode: "mix", ReviewBy: "choice", WrongClear: 3}
 }
 
 // Normalize 把越界的值拉回范围内，老版本存的设置缺字段时补默认值。
 func (s *Settings) Normalize() {
+	if s.DeckID == "" {
+		s.DeckID = "core"
+	}
 	d := defaultSettings()
 	clamp := func(v *int, lo, hi, def int) {
 		if *v == 0 {
@@ -229,6 +236,17 @@ func (s *Store) ResetSettings(ctx context.Context, user string) (Settings, error
 	return defaultSettings(), err
 }
 
+func (s *Store) hasLearningHistory(ctx context.Context, user string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM plans WHERE user_id = ?1
+		UNION ALL SELECT 1 FROM cards WHERE user_id = ?1
+		UNION ALL SELECT 1 FROM answers WHERE user_id = ?1
+		UNION ALL SELECT 1 FROM wrongs WHERE user_id = ?1
+		UNION ALL SELECT 1 FROM tests WHERE user_id = ?1
+		UNION ALL SELECT 1 FROM progress WHERE user_id = ?1)`, user).Scan(&exists)
+	return exists, err
+}
+
 // ResetProgress 清空这个人的全部学习进度：学习计划、复习安排、作答记录、错题本、检测记录。设置不动，别人的数据不动。
 func (s *Store) ResetProgress(ctx context.Context, user string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -247,6 +265,7 @@ func (s *Store) ResetProgress(ctx context.Context, user string) error {
 // ---- 学习计划
 
 type Plan struct {
+	DeckID     string     `json:"deckId"`
 	ID         int        `json:"id"`
 	FirstN     int        `json:"firstN"`
 	Words      []string   `json:"words"`
@@ -260,12 +279,12 @@ type Plan struct {
 	StudySecs  int        `json:"studySecs"` // 学习时长（秒）
 }
 
-const planCols = `id, first_n, words, examples, pos, created_at, learned_at, finished_at, correct, total, study_secs`
+const planCols = `id, first_n, words, examples, pos, created_at, learned_at, finished_at, correct, total, study_secs, deck_id`
 
 func scanPlan(row interface{ Scan(...any) error }) (*Plan, error) {
 	var p Plan
 	var words string
-	if err := row.Scan(&p.ID, &p.FirstN, &words, &p.Examples, &p.Pos, &p.CreatedAt, &p.LearnedAt, &p.FinishedAt, &p.Correct, &p.Total, &p.StudySecs); err != nil {
+	if err := row.Scan(&p.ID, &p.FirstN, &words, &p.Examples, &p.Pos, &p.CreatedAt, &p.LearnedAt, &p.FinishedAt, &p.Correct, &p.Total, &p.StudySecs, &p.DeckID); err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(words), &p.Words)
@@ -274,6 +293,10 @@ func scanPlan(row interface{ Scan(...any) error }) (*Plan, error) {
 
 // CreatePlan 新建学习计划。上一个没做完的计划直接作废（不影响已经记下的作答）。
 func (s *Store) CreatePlan(ctx context.Context, user string, words []*Word, examples int) (*Plan, error) {
+	return s.createDeckPlan(ctx, user, words, examples, "core")
+}
+
+func (s *Store) createDeckPlan(ctx context.Context, user string, words []*Word, examples int, deckID string, keepCurrent ...bool) (*Plan, error) {
 	if len(words) == 0 {
 		return nil, errors.New("词库已经学完了")
 	}
@@ -287,11 +310,17 @@ func (s *Store) CreatePlan(ctx context.Context, user string, words []*Word, exam
 		return nil, err
 	}
 	defer tx.Rollback()
+	if len(keepCurrent) > 0 && keepCurrent[0] {
+		p, err := scanPlan(tx.QueryRowContext(ctx, `SELECT `+planCols+` FROM plans WHERE user_id = ? AND finished_at IS NULL ORDER BY id DESC LIMIT 1`, user))
+		if !errors.Is(err, sql.ErrNoRows) {
+			return p, err
+		}
+	}
 	now := s.now()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE user_id = ? AND finished_at IS NULL`, user); err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO plans (user_id, first_n, words, examples, created_at) VALUES (?, ?, ?, ?, ?)`, user, words[0].N, string(data), examples, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO plans (user_id, first_n, words, examples, created_at, deck_id) VALUES (?, ?, ?, ?, ?, ?)`, user, words[0].N, string(data), examples, now, deckID)
 	if err != nil {
 		return nil, err
 	}

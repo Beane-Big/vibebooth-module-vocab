@@ -65,6 +65,26 @@ export default function Study() {
   }
   const { item, words } = plan;
 
+  if (!words.length && !item.finishedAt) {
+    return (
+      <main className="content">
+        <section className="card stack">
+          <h1>这批词已下架</h1>
+          <p>历史作答会保留。结束本批计划后，可以继续学习新词。</p>
+          <button onClick={async () => {
+            try {
+              await api.finishPlan(item.id);
+              location.href = root;
+            } catch (err) {
+              setError(errorText(err));
+            }
+          }}>结束本批计划</button>
+          {error && <p className="error" role="alert">{error}</p>}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <>
       <main className={phase === "learn" ? "content stack fill" : "content stack"}>

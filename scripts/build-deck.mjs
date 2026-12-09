@@ -24,6 +24,9 @@ const extraFile = join(root, "deck", "extra.json");
 const wordReplacementsFile = join(root, "deck", "word-replacements.json");
 
 const TOP = 3000; // 词频前多少名
+const learning = process.argv.includes("--learning");
+const examTags = { cet4: ["cet4"], cet6: ["cet4", "cet6"], graduate: ["ky"], toefl: ["toefl"], ielts: ["ielts"] };
+const audit = process.argv.includes("--audit-learning");
 const PER_WORD = 5; // 每个词存几条例句，用户在 2–5 条之间选
 const tatoeba = "https://downloads.tatoeba.org/exports/per_language";
 const sources = {
@@ -41,7 +44,10 @@ async function download(name, url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const body = Readable.fromWeb(res.body);
-  await pipeline(url.endsWith(".bz2") ? body.pipe(bz2()) : body, createWriteStream(file));
+  const temp = file + ".part";
+  await pipeline(url.endsWith(".bz2") ? body.pipe(bz2()) : body, createWriteStream(temp));
+  const { renameSync } = await import("node:fs");
+  renameSync(temp, file);
   return file;
 }
 
@@ -278,6 +284,28 @@ function isUnsafeExample(en, zh, forms = []) {
   return false;
 }
 
+const learningTopicPatterns = [
+  /\b(politic\w*|election\w*|electoral|parliament\w*|government\w*|president\w*|congress\w*|senat\w*|cabinet minister|prime minister|campaign rally|army|military|soldier\w*|combat|attack\w*|fight\w*|assassin\w*|sex|sexual\w*|porn\w*|discriminat\w*|sexist|sexism|misogyn\w*|misandr\w*|racial slur|racial stereotype|gender stereotype)\b/i,
+  /政治|竞选|大选|议会|国会|参议院|总统|首相|总理|内阁|政府|军队|士兵|军事|武装|枪械|杀人|谋杀|殴打|斗殴|打斗|暴力|色情|性行为|性侵|性骚扰|男女对立|厌女|厌男|歧视|性别刻板|种族偏见|性别偏见|重男轻女|男尊女卑/,
+  /\b(?:men|women|boys|girls) (?:are|can|should|must) (?:always |never |naturally |inherently |only )/i,
+  /(?:男人|女人|男性|女性|男生|女生)(?:天生|都应该|都不应该|就应该|只适合|不适合)|(?:男性|女性|男人|女人)(?:优于|劣于)/,
+];
+
+function unsuitableLearning(text) {
+  return [unsafeExamplePatterns, softUnsafePatterns, alwaysOddPatterns, learningTopicPatterns]
+    .some((patterns) => patterns.some((pattern) => pattern.test(text)));
+}
+
+function safeSenses(senses) {
+  return senses.flatMap((sense) => {
+    const match = /^(\S+\. )(.+)$/.exec(sense);
+    if (!match) return unsuitableLearning(sense) ? [] : [sense];
+    const retained = match[2].split("、").filter((item) => !unsuitableLearning(item));
+    const combined = match[1] + retained.join("、");
+    return retained.length && !unsuitableLearning(combined) ? [combined] : [];
+  });
+}
+
 // ecdict 逐行读 ECDICT，返回每一行的字段对象。
 async function* ecdict(file) {
   let header;
@@ -295,6 +323,20 @@ async function* ecdict(file) {
 const lemmaOf = (r) => r.exchange.split("/").find((x) => x.startsWith("0:"))?.slice(2);
 
 async function main() {
+  if (audit) {
+    const core = JSON.parse(readFileSync(out, "utf8"));
+    const data = JSON.parse(readFileSync(join(root, "backend", "deck", "learning.json"), "utf8"));
+    const published = [...core.words.map((w) => Object.hasOwn(data.patches, w.w) ? data.patches[w.w] : w), ...data.words];
+    const flagged = published.filter((w) => unsuitableLearning(w.w) ||
+      w.zh.some(unsuitableLearning) || w.ex.some((e) => unsuitableLearning(e.en + " " + e.zh)));
+    const flaggedDict = Object.entries(data.dict).filter(([word, [, , zh]]) =>
+      unsuitableLearning(word) || zh.some(unsuitableLearning));
+    if (flagged.length || flaggedDict.length) {
+      throw new Error(`内容筛查未通过：${flagged.map((w) => w.w).join(", ")}；查词记录：${flaggedDict.map(([w]) => w).join(", ")}`);
+    }
+    console.log(`内容规则检查通过：${published.length} 条词卡，${Object.keys(data.dict).length} 条查词记录`);
+    return;
+  }
   mkdirSync(cache, { recursive: true });
   const files = {};
   for (const [name, url] of Object.entries(sources)) files[name] = await download(name, url);
@@ -307,23 +349,44 @@ async function main() {
   const includedWords = new Set(Object.values(wordReplacements));
   const words = [];
   const seenWords = new Set();
+  const memberships = learning
+    ? JSON.parse(readFileSync(join(root, "deck", "learning-headwords.json"), "utf8"))
+    : {};
+  const core = learning ? JSON.parse(readFileSync(out, "utf8")) : null;
+  const coreWords = new Set(core?.words.map((w) => w.w));
+  const explicit = new Set([...Object.values(memberships).flat(), ...coreWords]);
+  const excludedLearning = new Set();
+  if (learning) for (const id of Object.keys(examTags)) memberships[id] = [];
   for await (const r of ecdict(files["ecdict.csv"])) {
-    if (!/^[a-z]+$/.test(r.word) || excludedWords.has(r.word) || seenWords.has(r.word)) continue;
+    const key = learning ? r.word.toLowerCase() : r.word;
+    if (!(learning ? /^[a-z]+(?:[ '\x2d][a-z]+)*$/ : /^[a-z]+$/).test(key) || (!learning && excludedWords.has(key))) continue;
+    const tags = r.tag.split(" ");
+    const exams = learning ? Object.keys(examTags).filter((id) => examTags[id].some((tag) => tags.includes(tag))) : [];
     const frq = Number(r.frq);
     const forced = includedWords.has(r.word);
-    if (!forced && (!frq || frq > TOP)) continue;
-    const forms = new Set([r.word]);
+    if (learning ? !explicit.has(key) && exams.length === 0 && (!frq || frq > 5000) : !forced && (!frq || frq > TOP)) continue;
+    if (seenWords.has(key)) continue;
+    const forms = new Set([key]);
     for (const x of r.exchange.split("/")) {
       const [k, v] = x.split(":");
       if ("pdi3rst".includes(k) && /^[a-z]+$/.test(v ?? "")) forms.add(v);
     }
-    const zh = cleanTranslation(r.translation, r.pos);
+    let zh = cleanTranslation(r.translation, r.pos);
+    if (learning && (unsuitableLearning(key) || excludedWords.has(key))) {
+      excludedLearning.add(key);
+      continue;
+    }
+    if (learning) {
+      zh = safeSenses(zh);
+      if (!zh.length) excludedLearning.add(key);
+    }
     if (!zh.length) continue;
     const pos = isHeteronym([us, uk], r.word) ? zh[0].split(" ")[0] : "";
-    seenWords.add(r.word);
-    words.push({ frq: frq || 999999, w: r.word, us: phoneticOf(us, r.word, pos), uk: phoneticOf(uk, r.word, pos), zh, forms: [...forms] });
+    seenWords.add(key);
+    for (const id of exams) memberships[id].push(key);
+    words.push({ frq: frq || 999999, w: key, us: phoneticOf(us, key, pos), uk: phoneticOf(uk, key, pos), zh, forms: [...forms] });
   }
-  const missingReplacements = [...includedWords].filter((w) => !seenWords.has(w));
+  const missingReplacements = learning ? [] : [...includedWords].filter((w) => !seenWords.has(w));
   if (missingReplacements.length) throw new Error(`替换词在 ECDICT 中缺失或无有效释义：${missingReplacements.join(", ")}`);
   words.sort((a, b) => a.frq - b.frq || (a.w < b.w ? -1 : 1));
   console.log(`选出 ${words.length} 个词`);
@@ -347,10 +410,23 @@ async function main() {
   }
   // 按单词建索引，只收 3 到 20 个词的句子；4 到 14 个词的优先。
   const index = new Map();
+  const phrases = new Set(words.filter((w) => w.w.includes(" ")).map((w) => w.w));
+  const maxPhrase = Math.max(1, ...[...phrases].map((w) => w.split(" ").length));
   for (const id of pairs.keys()) {
     const n = eng.get(id).split(/\s+/).length;
     if (n < 3 || n > 20) continue;
-    for (const t of tokens(eng.get(id))) {
+    const sentence = eng.get(id);
+    const indexed = tokens(sentence);
+    if (phrases.size) {
+      const parts = normEn(sentence).split(" ");
+      for (let i = 0; i < parts.length; i++) {
+        for (let size = 2; size <= maxPhrase && i + size <= parts.length; size++) {
+          const phrase = parts.slice(i, i + size).join(" ");
+          if (phrases.has(phrase)) indexed.add(phrase);
+        }
+      }
+    }
+    for (const t of indexed) {
       if (!index.has(t)) index.set(t, []);
       index.get(t).push(id);
     }
@@ -382,7 +458,7 @@ async function main() {
       if (rawOverride && !overridden) continue;
       const finalEn = overridden ? overridden.en : c.en;
       const finalZh = overridden ? overridden.zh : zh;
-      if (!c.extra && !overridden && isUnsafeExample(finalEn, finalZh, x.forms)) continue;
+      if (learning ? unsuitableLearning(finalEn + " " + finalZh) : !c.extra && !overridden && isUnsafeExample(finalEn, finalZh, x.forms)) continue;
       const feat = exampleFeatures(finalEn, finalZh, targetStems);
       if (seen.some((s) => isSimilarExample(s, feat))) continue;
       seen.push(feat);
@@ -397,27 +473,76 @@ async function main() {
   deck.forEach((x, i) => (x.n = i + 1));
   // 4. 小词典：例句里出现的词（和它们的原形）查 ECDICT，点例句里的词时显示。
   const want = new Set(deck.flatMap((x) => x.ex.flatMap((e) => [...tokens(e.en)])));
+  if (learning) {
+    for (const w of core.words) for (const e of w.ex) {
+      if (!unsuitableLearning(e.en + " " + e.zh)) for (const token of tokens(e.en)) want.add(token);
+    }
+  }
   const dict = {};
   const lemmas = new Set();
   const add = (r) => {
-    const zh = cleanTranslation(r.translation, r.pos);
+    const allSenses = cleanTranslation(r.translation, r.pos);
+    const zh = learning ? safeSenses(allSenses) : allSenses;
     const lemma = lemmaOf(r);
     if (lemma && lemma !== r.word) lemmas.add(lemma);
     // 只有“xx 的过去式”这类释义的变形词，记下原形，弹框里显示原形的释义。
     // ECDICT 里专有名词是大写开头（Sunday、English），查的时候统一用小写；小写词条优先。
     const key = r.word.toLowerCase();
-    if (dict[key] && r.word !== key) return;
+    if ((dict[key] && r.word !== key) || (learning && (unsuitableLearning(key) || !zh.length))) return;
     const ph = [phoneticOf(us, key), phoneticOf(uk, key)];
     dict[key] = lemma && lemma !== r.word ? [...ph, zh, lemma] : [...ph, zh];
   };
   for await (const r of ecdict(files["ecdict.csv"])) if (want.has(r.word.toLowerCase())) add(r);
   for await (const r of ecdict(files["ecdict.csv"])) if (lemmas.has(r.word) && !dict[r.word.toLowerCase()]) add(r);
-  writeFileSync(dictOut, JSON.stringify(dict) + "\n");
-  console.log(`已写入 ${dictOut}，${Object.keys(dict).length} 个词，例句里有 ${[...want].filter((w) => !dict[w]).length} 个词查不到`);
+  if (!learning) writeFileSync(dictOut, JSON.stringify(dict) + "\n");
 
   // 5. 整句音标：句中每个词的词典读音按顺序连起来，美音、英音各一份。
   for (const x of deck) for (const e of x.ex) Object.assign(e, { us: sentencePhonetic(us, e.en), uk: sentencePhonetic(uk, e.en) });
   mkdirSync(join(root, "backend", "deck"), { recursive: true });
+  if (learning) {
+    const byWord = new Map(deck.map((w) => [w.w, w]));
+    const candidates = deck.filter((w) => !coreWords.has(w.w) && w.ex.length >= 2 && /^[a-z]+$/.test(w.w))
+      .sort((a, b) => a.f - b.f);
+    const patches = Object.create(null);
+    const replaced = new Set();
+    for (const word of core.words) {
+      const zh = safeSenses(word.zh);
+      const safe = (e) => !unsuitableLearning(e.en + " " + e.zh);
+      const ex = word.ex.filter(safe);
+      if (ex.length < 2) {
+        for (const example of (byWord.get(word.w)?.ex ?? [])) {
+          if (ex.every((e) => e.en !== example.en)) ex.push(example);
+          if (ex.length === 2) break;
+        }
+      }
+      if (excludedLearning.has(word.w) || unsuitableLearning(word.w) || !zh.length || ex.length < 2) {
+        const replacement = candidates.shift();
+        if (!replacement) throw new Error("核心词库没有可用的替换词");
+        patches[word.w] = { ...replacement, n: word.n, f: word.f };
+        replaced.add(replacement.w);
+      } else if (zh.length !== word.zh.length || zh.some((sense, i) => sense !== word.zh[i]) || ex.length !== word.ex.length || ex.some((e, i) => e !== word.ex[i])) {
+        patches[word.w] = { ...word, zh, ex, forms: word.forms.filter((form) => !unsuitableLearning(form)) };
+      }
+    }
+    const memberKeys = new Set();
+    for (const [id, words] of Object.entries(memberships)) {
+      const missing = [...new Set(words)].filter((w) => !seenWords.has(w) && !coreWords.has(w));
+      console.log(`${id} 筛除或缺少释义：${missing.length}`);
+      memberships[id] = [...new Set(words)].filter((w) => {
+        if (excludedLearning.has(w) || unsuitableLearning(w)) return false;
+        if (patches[w] && patches[w].w !== w) return false;
+        return seenWords.has(w) || coreWords.has(w);
+      }).sort();
+      for (const w of memberships[id]) memberKeys.add(w);
+    }
+    const compactDict = Object.fromEntries(Object.entries(dict).filter(([w]) => !unsuitableLearning(w)));
+    writeFileSync(join(root, "backend", "deck", "learning.json"), JSON.stringify({
+      memberships, patches, words: deck.filter((w) => memberKeys.has(w.w) && !replaced.has(w.w)
+        && !coreWords.has(w.w)), dict: compactDict,
+    }) + "\n");
+    console.log("学习词库词数", Object.fromEntries(Object.entries(memberships).map(([id, words]) => [id, words.length])));
+    return;
+  }
   writeFileSync(out, JSON.stringify({ id: "core", name: "核心 3000 词", words: deck }) + "\n");
   console.log(`已写入 ${out}，${short} 个词例句不足 ${PER_WORD} 条`);
 

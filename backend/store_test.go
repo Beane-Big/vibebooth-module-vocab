@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -363,10 +364,10 @@ func TestReset(t *testing.T) {
 	if got, _ := s.Settings(ctx, "u1"); got.PlanWords != 7 {
 		t.Fatal("清空进度不该动设置")
 	}
-	if got, _ := s.ResetSettings(ctx, "u1"); got != defaultSettings() {
+	if got, _ := s.ResetSettings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后应是默认设置")
 	}
-	if got, _ := s.Settings(ctx, "u1"); got != defaultSettings() {
+	if got, _ := s.Settings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后再读应是默认设置")
 	}
 	if got, _ := s.Settings(ctx, "u2"); got.PlanWords != 7 {

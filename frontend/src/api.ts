@@ -9,6 +9,9 @@ export type Choices = { meaning: Option[]; prefix: Option[]; spelling: Option[] 
 export type Order = "alpha" | "frq" | "random";
 
 export type Settings = {
+  deckId: string;
+  deckStarts?: Record<string, number>;
+  guided: boolean;
   planWords: number;
   startN: number; // 下一个计划从学习顺序的第几个词开始，0 表示从第一个没学过的词开始；建计划时用掉就回到 0
   order: Order; // 学习顺序：按字母、按词频、随机打乱（每个人固定的一种顺序）
@@ -29,6 +32,7 @@ export type Settings = {
 };
 
 export type Plan = {
+  deckId: string;
   id: number;
   firstN: number;
   words: string[];
@@ -55,7 +59,9 @@ export type Test = {
 };
 
 export type Stats = { learned: number; due: number; wrong: number; streak: number; today: number };
-export type Home = { settings: Settings; deck: { name: string; total: number }; nextN: number; nextWord: string; plan: Plan | null; lastPlan: { id: number; missed: number } | null; stats: Stats };
+export type LearningDeck = { id: string; name: string; group: string; source: string; total: number; learned: number };
+export type PlacementQuestion = { word: string; options: string[]; answer: string; level: number };
+export type Home = { settings: Settings; showGuide: boolean; deck: Pick<LearningDeck, "id" | "name" | "total" | "learned">; nextN: number; nextWord: string; plan: Plan | null; lastPlan: { id: number; missed: number } | null; stats: Stats };
 
 // 题型：看词选择、听音选择（四选一）、看中文写英文（例句挖空填词）、听写、整句翻译。speak（看中文说英文）是老版本的题型，只出现在老记录里。
 export type Mode = "look" | "listen" | "write" | "dictation" | "translate" | "speak";
@@ -125,7 +131,7 @@ export const api = {
   choices: (words: string[]) => request<Record<string, Choices>>(`${base}/choices`, post({ words })),
 
   // 不传的项按个人设置（学几个词、几条例句、从第几个开始）。
-  createPlan: (p: { from?: number; count?: number; examples?: number } = {}) => request<WithWords<Plan>>(`${base}/plans`, post(p)),
+  createPlan: (p: { from?: number; count?: number; examples?: number; keepCurrent?: boolean } = {}) => request<WithWords<Plan>>(`${base}/plans`, post(p)),
   plan: (id: number) => request<WithWords<Plan>>(`${base}/plans/${id}`),
   plans: () => request<Plan[]>(`${base}/plans`),
   savePlanPos: (id: number, pos: number, learned = false) => request<void>(`${base}/plans/${id}`, { method: "PUT", body: JSON.stringify({ pos, learned }), keepalive: true }),

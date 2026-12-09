@@ -77,13 +77,14 @@ export default function Quiz({ words, mode, grading, examples, settings, onAnswe
 
   const word = words[i];
   const list: Mode[] = mode === "mix" ? ["listen", "look"] : Array.isArray(mode) ? mode : [mode];
-  const m: Mode = list[i % list.length];
-  const choice = (m === "look" || m === "listen") && (grading === "ok" || settings.reviewBy === "choice");
   // 例句：从前几条里轮着取，填词类的题优先取含目标词的那条。
   const pool = word ? word.ex.slice(0, examples) : [];
   const hasTarget = (e: (typeof pool)[number]) => tokens(e.en).some((t) => word.forms.includes(t.toLowerCase()));
   const start = pool.length ? i % pool.length : 0;
   const ex = pool.length ? ([...pool.slice(start), ...pool.slice(0, start)].find(hasTarget) ?? pool[start]) : undefined;
+  const requested = list[i % list.length];
+  const m: Mode = requested === "translate" && !ex ? "write" : requested;
+  const choice = (m === "look" || m === "listen") && (grading === "ok" || settings.reviewBy === "choice");
   const target = ex ? tokens(ex.en).find((t) => word.forms.includes(t.toLowerCase())) : undefined;
   const typing = m === "write" || m === "dictation";
 

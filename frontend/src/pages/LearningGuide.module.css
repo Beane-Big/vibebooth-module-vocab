@@ -1,0 +1,33 @@
+.guide {
+  max-width: 42rem;
+  margin-inline: auto;
+}
+
+.group {
+  min-inline-size: 0;
+  border: 1px solid var(--glass-strong);
+  border-radius: 0.8rem;
+  padding: 0.25rem 0.75rem;
+}
+
+.deck {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.65rem;
+  align-items: center;
+  min-height: 3rem;
+  padding-block: 0.45rem;
+}
+
+.deck small {
+  opacity: 0.72;
+}
+
+.deck small:last-child {
+  display: block;
+}
+
+.options {
+  display: grid;
+  gap: 0.5rem;
+}

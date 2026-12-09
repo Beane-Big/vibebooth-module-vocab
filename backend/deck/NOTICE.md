@@ -1,5 +1,12 @@
 # 词库的数据来源
 
+扩展词库由 `node scripts/build-deck.mjs --learning` 生成，输出 `learning.json`。该命令保留原始 `core.json` 和 `dict.json`，生成扩展词条、词库成员和核心词库的内容修订。更新核心词库后应同时重新生成学习数据。
+
+- 小学、义务教育和高中词库按教育部课标词汇范围选词。词头转录参考 [Reichen13 的课标词表](https://github.com/Reichen13/DictionaryByGPT4-Curriculum-Levels/tree/dc8da757e75d91b7b3ba951d22f553c06f8e353f/data)，其中适用的改编词表按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 提供。改动包括仅保留词头、统一大小写、拆分并列词、筛查和去重。小学和义务教育参考 2022 年版附录 3，高中参考 2017 年版 2020 年修订版附录 2 的带星词条，并包括义务教育范围。
+- 四级、六级、考研、托福与雅思按 ECDICT 标签选词，六级包含四级范围。托福和雅思是备考选词。
+- KET 词头选取参考 [Cambridge English A2 Key 词汇表](https://www.cambridgeenglish.org/Images/506886-a2-key-2020-vocabulary-list.pdf)（2025 年 8 月，© UCLES 2025）。提取仅使用词头，释义、音标与例句使用下列独立来源。
+- 扩展词库数据构建筛查英文词头、中文释义及双语例句，并过滤主题相关内容。收录词数反映去重、筛查和词典覆盖后的结果。
+
 `core.json`（词库）和 `dict.json`（例句里点词查的小词典）由 `scripts/build-deck.mjs` 生成，用到以下数据：
 
 - 单词、中文释义、词形变化和词频：[ECDICT](https://github.com/skywind3000/ECDICT)，MIT 许可证，Copyright (c) Linwei。释义经过整理（每个词性只留前 3 个义项）。

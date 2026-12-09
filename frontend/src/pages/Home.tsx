@@ -18,12 +18,18 @@ export default function Home() {
       .catch((err) => setError(errorText(err)));
   }, []);
 
+  useEffect(() => {
+    if (data?.showGuide && !sessionStorage.getItem("vocab.guideDeferred")) {
+      location.replace(root + "learning/?guide");
+    }
+  }, [data]);
+
   // 按设置建计划：设置里指定了从第几个开始就用它，否则从学习顺序里第一个没学过的词开始。
   async function create() {
     setBusy(true);
     setError("");
     try {
-      await api.createPlan();
+      await api.createPlan({ keepCurrent: true });
       location.href = root + "study/";
     } catch (err) {
       setError(errorText(err));
@@ -54,11 +60,18 @@ export default function Home() {
 
         <section className="card stack">
           <h1>学习计划</h1>
+          {data.showGuide && (
+            <div className="actions">
+              <a className={styles.button} href={root + "learning/?guide"}>开始新手指引</a>
+              <a className={styles.button + " secondary"} href={root + "learning/?guide&choose"}>我自己选词库</a>
+            </div>
+          )}
+          <a href={root + "learning/"} aria-label="切换词库">当前词库 · {deck.name}　切换 ›</a>
           <div className={styles.progress}>
-            <div style={{ width: `${(100 * stats.learned) / deck.total}%` }} />
+            <div style={{ width: `${(100 * deck.learned) / deck.total}%` }} />
           </div>
           <p className="muted">
-            {deck.name}：共 {deck.total} 个，已学 {stats.learned} 个
+            本库已学 {deck.learned} / {deck.total}
           </p>
           {plan ? (
             <>

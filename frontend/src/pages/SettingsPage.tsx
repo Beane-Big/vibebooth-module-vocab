@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, orderNames, request, type Order, type Settings, type Stats } from "../api";
 import Icon from "../components/Icon";
+import { root } from "../components/Nav";
 import { ActionRow, Group, NumberInput, Row, Select, SettingsList, Stepper, Switch } from "../components/SettingsList";
 import Sheet from "../components/Sheet";
 import { canSpeak, speak } from "../speech";
@@ -148,6 +149,7 @@ export default function SettingsPage() {
       <main className="content">
         <SettingsList title="设置">
           <Group title="学习计划">
+            <Row label="词库与评测"><a href={root + "learning/?guide"}>打开学习指引</a></Row>
             <Row label="每次学几个词">{num("planWords", 1, 100)}</Row>
             <Row label="学习顺序">
               <Select value={s.order} onChange={(v) => set("order", v)} options={(Object.keys(orderNames) as Order[]).map((o) => [o, orderNames[o]])} />
