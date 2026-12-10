@@ -247,7 +247,7 @@ func (s *Store) hasLearningHistory(ctx context.Context, user string) (bool, erro
 	return exists, err
 }
 
-// ResetProgress 清空这个人的全部学习进度：学习计划、复习安排、作答记录、错题本、检测记录。设置不动，别人的数据不动。
+// ResetProgress 清空这个人的学习进度，并重新开启新手指引，保留其他设置。
 func (s *Store) ResetProgress(ctx context.Context, user string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -258,6 +258,10 @@ func (s *Store) ResetProgress(ctx context.Context, user string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE user_id = ?`, user); err != nil {
 			return err
 		}
+	}
+	// 和进度一起提交，确保指引不会在清空失败时提前恢复。
+	if _, err := tx.ExecContext(ctx, `UPDATE settings SET data = json_remove(data, '$.guided') WHERE user_id = ? AND json_valid(data)`, user); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

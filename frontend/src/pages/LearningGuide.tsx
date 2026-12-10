@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, errorText, request, type Home, type LearningDeck, type PlacementQuestion } from "../api";
 import { root } from "../components/Nav";
+import BackBar from "../components/BackBar";
+import Icon from "../components/Icon";
 import styles from "./LearningGuide.module.css";
 
 type Step = "welcome" | "goal" | "quiz" | "result" | "choose" | "plan";
@@ -106,7 +108,7 @@ export default function LearningGuide() {
 
   return (
     <main className={`content stack ${styles.guide}`}>
-      <a href={root} onClick={() => sessionStorage.setItem("vocab.guideDeferred", "1")}>‹ 返回学习首页</a>
+      <BackBar href={home?.showGuide ? root + "?later" : root} label={home?.showGuide ? "稍后再选" : "返回学习首页"} />
       {home && (
         <section className="card stack">
           {step === "welcome" && <>
@@ -157,17 +159,24 @@ export default function LearningGuide() {
           </>}
           {step === "choose" && <>
             <h1>选择词库</h1>
-            {groups.map((group) => <fieldset className={styles.group} key={group}>
-              <legend>{group}</legend>
-              {decks.filter((deck) => deck.group === group).map((deck) => <label className={styles.deck} key={deck.id}>
-                <input type="radio" name="deck" checked={selected === deck.id} onChange={() => setSelected(deck.id)} />
-                <span><strong>{deck.name}</strong>{home.deck.id === deck.id && <small> · 当前</small>}<small>{deck.source}</small></span>
-                <span>{deck.learned} / {deck.total}</span>
-              </label>)}
-            </fieldset>)}
+            <div className={styles.groups}>
+              {groups.map((group) => <fieldset className={styles.group} key={group}>
+                <legend>{group}</legend>
+                {decks.filter((deck) => deck.group === group).map((deck) => <label className={styles.deck} key={deck.id}>
+                  <input className={styles.radio} type="radio" name="deck" checked={selected === deck.id} onChange={() => setSelected(deck.id)} />
+                  <span className={styles.deckMain}>
+                    <strong>{deck.name}</strong>
+                    <small>{deck.learned} / {deck.total} 词{home.deck.id === deck.id && " · 当前词库"}</small>
+                  </span>
+                  <span className={styles.check} aria-hidden="true"><Icon name="check" size={15} /></span>
+                </label>)}
+              </fieldset>)}
+            </div>
             {home.plan && <p className="muted">当前计划可以继续完成，下次新建计划时使用所选词库。</p>}
-            <button disabled={!chosen || busy} onClick={() => guide ? setStep("plan") : save(false)}>{guide ? "下一步：定计划" : "切换到此词库"}</button>
-            <button disabled={busy} className="secondary" onClick={() => setStep("goal")}>做个评测</button>
+            <div className={styles.chooseActions}>
+              <button disabled={busy} className="secondary" onClick={() => setStep("goal")}>做个评测</button>
+              <button disabled={!chosen || busy || (!guide && selected === home.deck.id)} onClick={() => guide ? setStep("plan") : save(false)}>{guide ? "下一步" : "确认切换"}</button>
+            </div>
           </>}
           {step === "plan" && <>
             <h1>制定学习计划</h1>

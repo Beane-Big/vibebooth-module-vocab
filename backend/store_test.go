@@ -329,6 +329,7 @@ func TestReset(t *testing.T) {
 	s, deck, _ := newTestStore(t)
 	st := defaultSettings()
 	st.PlanWords = 7
+	st.Guided = true
 	for _, u := range []string{"u1", "u2"} {
 		if _, err := s.SaveSettings(ctx, u, st); err != nil {
 			t.Fatal(err)
@@ -361,8 +362,8 @@ func TestReset(t *testing.T) {
 	if count("u2") == 0 {
 		t.Fatal("别人的进度不该被清掉")
 	}
-	if got, _ := s.Settings(ctx, "u1"); got.PlanWords != 7 {
-		t.Fatal("清空进度不该动设置")
+	if got, err := s.Settings(ctx, "u1"); err != nil || got.PlanWords != 7 || got.Guided {
+		t.Fatalf("清空进度后应保留学习词数并重新开启指引：%+v %v", got, err)
 	}
 	if got, _ := s.ResetSettings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后应是默认设置")
@@ -370,7 +371,7 @@ func TestReset(t *testing.T) {
 	if got, _ := s.Settings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后再读应是默认设置")
 	}
-	if got, _ := s.Settings(ctx, "u2"); got.PlanWords != 7 {
+	if got, _ := s.Settings(ctx, "u2"); got.PlanWords != 7 || !got.Guided {
 		t.Fatal("别人的设置不该被还原")
 	}
 }

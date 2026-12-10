@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, errorText, orderNames, planSpan, type Home as HomeData } from "../api";
 import { root } from "../components/Nav";
+import Icon from "../components/Icon";
+import deckStyles from "./LearningGuide.module.css";
 import styles from "./pages.module.css";
 
 // 首页：学习计划（继续或新建）、今天的复习、统计和其他页面的入口。
@@ -19,7 +21,8 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (data?.showGuide && !sessionStorage.getItem("vocab.guideDeferred")) {
+    // “稍后再选”仅跳过这次首页导航，避免浏览器会话影响其他账号。
+    if (data?.showGuide && !new URLSearchParams(location.search).has("later")) {
       location.replace(root + "learning/?guide");
     }
   }, [data]);
@@ -66,13 +69,17 @@ export default function Home() {
               <a className={styles.button + " secondary"} href={root + "learning/?guide&choose"}>我自己选词库</a>
             </div>
           )}
-          <a href={root + "learning/"} aria-label="切换词库">当前词库 · {deck.name}　切换 ›</a>
-          <div className={styles.progress}>
-            <div style={{ width: `${(100 * deck.learned) / deck.total}%` }} />
-          </div>
-          <p className="muted">
-            本库已学 {deck.learned} / {deck.total}
-          </p>
+          <a href={root + (data.showGuide ? "learning/?guide&choose" : "learning/")} className={`${styles.record} ${deckStyles.entry}`}>
+            <span className={styles.recordIcon}><Icon name="book" size={22} /></span>
+            <span className={deckStyles.entryMain}>
+              <strong>{deck.name}</strong>
+              <small>已学 {deck.learned} / {deck.total} 词</small>
+              <span className={deckStyles.entryProgress} aria-hidden="true">
+                <span style={{ width: `${(100 * deck.learned) / deck.total}%` }} />
+              </span>
+            </span>
+            <span className={deckStyles.entryAction}>切换词库 <Icon name="next" size={16} /></span>
+          </a>
           {plan ? (
             <>
               <p>

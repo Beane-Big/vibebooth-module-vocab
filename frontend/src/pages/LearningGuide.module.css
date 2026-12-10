@@ -3,28 +3,136 @@
   margin-inline: auto;
 }
 
+/* 首页把入口、词库名和学习进度放在同一行，整行可点击。 */
+.entry.entry {
+  border-radius: 14px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  border-color: var(--border);
+}
+
+.entryMain,
+.deckMain {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.entryMain {
+  flex: 1;
+}
+
+.entryMain small,
+.deckMain small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.entryProgress {
+  height: 4px;
+  margin-top: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.entryProgress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.entryAction {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.groups {
+  display: grid;
+  gap: 16px;
+}
+
 .group {
   min-inline-size: 0;
-  border: 1px solid var(--glass-strong);
-  border-radius: 0.8rem;
-  padding: 0.25rem 0.75rem;
+  margin: 0;
+  border: 0;
+  padding: 0;
 }
 
+.group legend {
+  padding: 0 0 6px 2px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 原生单选保留键盘和读屏行为，整行提供选中状态。 */
 .deck {
+  position: relative;
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 0.65rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
   align-items: center;
-  min-height: 3rem;
-  padding-block: 0.45rem;
+  min-height: 56px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  cursor: pointer;
 }
 
-.deck small {
-  opacity: 0.72;
+.radio {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
 }
 
-.deck small:last-child {
-  display: block;
+.check {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: transparent;
+}
+
+.deck:has(.radio:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.radio:checked ~ .check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.deck:has(.radio:focus-visible),
+.entry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chooseActions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (hover: hover) {
+  .entry.entry:hover,
+  .deck:hover {
+    border-color: var(--accent);
+  }
 }
 
 .options {
