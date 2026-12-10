@@ -12,6 +12,9 @@ import (
 //go:embed deck/learning.json
 var learningData []byte
 
+//go:embed deck/learning-examples.json
+var learningExamples []byte
+
 type deckInfo struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -44,6 +47,10 @@ func loadLearning(core *Deck, dict Dict) (*Deck, map[string]*Deck, error) {
 	if err := json.Unmarshal(learningData, &data); err != nil {
 		return nil, nil, err
 	}
+	var examples map[string][]Example
+	if err := json.Unmarshal(learningExamples, &examples); err != nil {
+		return nil, nil, fmt.Errorf("解析公共例句补充失败: %w", err)
+	}
 	for i, word := range core.Words {
 		if replacement, ok := data.Patches[word.W]; ok {
 			core.Words[i] = replacement
@@ -57,6 +64,13 @@ func loadLearning(core *Deck, dict Dict) (*Deck, map[string]*Deck, error) {
 		dict[w] = entry
 	}
 	all := &Deck{Words: append(slices.Clone(core.Words), data.Words...)}
+	// 扩展词库按词头共用例句。核心词库已有两条以上例句，视频仍使用原词卡。
+	for i := range all.Words {
+		word := &all.Words[i]
+		if extra := examples[word.W]; len(word.Ex) < 2 && len(extra) > 0 {
+			word.Ex = append(slices.Clone(word.Ex), extra[:min(len(extra), 2-len(word.Ex))]...)
+		}
+	}
 	all.index()
 	decks := map[string]*Deck{"core": core}
 	for _, info := range deckList[1:] {
@@ -89,7 +103,7 @@ func (h *handlers) learningDeck(st Settings) *Deck {
 
 func (h *handlers) registerLearning(api *http.ServeMux) {
 	api.HandleFunc("GET /api/vocab/decks", func(w http.ResponseWriter, r *http.Request) {
-		learned, err := h.store.LearnedSet(r.Context(), userID(r))
+		byDeck, err := h.store.LearnedByDeck(r.Context(), userID(r))
 		if fail(w, err) {
 			return
 		}
@@ -98,7 +112,7 @@ func (h *handlers) registerLearning(api *http.ServeMux) {
 			if d := h.decks[info.ID]; d != nil {
 				info.Total = len(d.Words)
 				for _, word := range d.Words {
-					if learned[word.W] {
+					if byDeck[info.ID][word.W] {
 						info.Learned++
 					}
 				}

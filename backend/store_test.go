@@ -27,6 +27,42 @@ func newTestStore(t *testing.T) (*Store, *Deck, *time.Time) {
 
 const cn = -480
 
+func TestDeckLearningBackfillUsesPlanDeck(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := s.createDeckPlan(ctx, "u1", []*Word{{W: "apple", N: 1}}, 2, "primary", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO answers (user_id, word, kind, ref_id, mode, ok, at)
+		VALUES ('u1', 'apple', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP),
+		       ('u2', 'apple', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP),
+		       ('u1', 'book', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP)`, plan.ID, plan.ID, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	got, err := s.LearnedByDeck(ctx, "u1")
+	want := map[string]map[string]bool{"primary": {"apple": true}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("只应回填原计划所属词库和词头：%v %v", got, err)
+	}
+	other, err := s.LearnedByDeck(ctx, "u2")
+	if err != nil || len(other) != 0 {
+		t.Fatalf("不能把另一账号的作答归入这份计划：%v %v", other, err)
+	}
+}
+
 func TestPlanFlow(t *testing.T) {
 	ctx := context.Background()
 	s, deck, now := newTestStore(t)
@@ -50,7 +86,7 @@ func TestPlanFlow(t *testing.T) {
 	if done.Correct != 2 || done.Total != 3 {
 		t.Fatalf("score = %d/%d", done.Correct, done.Total)
 	}
-	if cur, _ := s.CurrentPlan(ctx, "u1"); cur != nil {
+	if cur, _ := s.CurrentPlan(ctx, "u1", "core"); cur != nil {
 		t.Fatal("测试做完后不该还有当前计划")
 	}
 	wrongs, _ := s.Wrongs(ctx, "u1", false)
@@ -349,7 +385,7 @@ func TestReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := func(u string) (n int) {
-		for _, table := range []string{"plans", "cards", "answers", "wrongs", "tests"} {
+		for _, table := range []string{"plans", "deck_learned", "cards", "answers", "wrongs", "tests"} {
 			var c int
 			s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE user_id = ?`, u).Scan(&c)
 			n += c

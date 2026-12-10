@@ -94,12 +94,16 @@ export default function LearningGuide() {
         method: "PUT",
         body: JSON.stringify({ deck: selected, planWords: withPlan ? count : 0, complete: guide }),
       });
-      if (withPlan && !home.plan && (chosen.learned < chosen.total || (home.deck.id === selected && home.settings.startN > 0))) {
-        await api.createPlan({ keepCurrent: true });
-        location.href = root + "study/";
-      } else {
-        location.href = root;
+      if (withPlan) {
+        // 读取切换后的词库与计划，避免拿上一个词库的进度决定是否开学。
+        const current = await api.home();
+        if (current.plan || (current.settings.startN || current.nextN) <= current.deck.total) {
+          if (!current.plan) await api.createPlan({ keepCurrent: true });
+          location.href = root + "study/";
+          return;
+        }
       }
+      location.href = root;
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
@@ -172,7 +176,7 @@ export default function LearningGuide() {
                 </label>)}
               </fieldset>)}
             </div>
-            {home.plan && <p className="muted">当前计划可以继续完成，下次新建计划时使用所选词库。</p>}
+            {home.plan && selected !== home.deck.id && <p className="muted">切回原词库后，可以继续未完成的计划。</p>}
             <div className={styles.chooseActions}>
               <button disabled={busy} className="secondary" onClick={() => setStep("goal")}>做个评测</button>
               <button disabled={!chosen || busy || (!guide && selected === home.deck.id)} onClick={() => guide ? setStep("plan") : save(false)}>{guide ? "下一步" : "确认切换"}</button>
@@ -187,8 +191,7 @@ export default function LearningGuide() {
               </button>)}
             </div>
             <label>每次学几个新词 <input type="number" min="1" max="100" value={count} onChange={(event) => setCount(event.target.value === "" ? "" : Number(event.target.value))} /></label>
-            <p className="muted">{home.plan ? "当前计划可继续完成，这些设置从下一个计划生效。" : "以后可以在设置里调整。"}</p>
-            <button disabled={!validCount || busy} onClick={() => save(true)}>{home.plan ? "保存并返回" : "保存并开始"}</button>
+            <button disabled={!validCount || busy} onClick={() => save(true)}>保存并开始</button>
             <button disabled={busy} className="secondary" onClick={() => setStep("choose")}>重新选词库</button>
           </>}
           {error && <p className="error" role="alert">{error}</p>}

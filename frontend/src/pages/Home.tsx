@@ -55,7 +55,7 @@ export default function Home() {
     <>
       <main className="content stack">
         <section className={styles.stats}>
-          <Stat label="已学" value={stats.learned} />
+          <Stat label="累计已学" value={stats.learned} />
           <Stat label="今天待复习" value={stats.due} />
           <Stat label="错题本" value={stats.wrong} />
           <Stat label="连续天数" value={stats.streak} />

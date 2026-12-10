@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import * as OpenCC from "opencc-js";
 import bz2 from "unbzip2-stream";
 import { isHeteronym, loadUK, loadUS, phoneticOf, sentencePhonetic, sources as phoneticSources } from "./phonetics.mjs";
@@ -27,6 +28,13 @@ const TOP = 3000; // 词频前多少名
 const learning = process.argv.includes("--learning");
 const examTags = { cet4: ["cet4"], cet6: ["cet4", "cet6"], graduate: ["ky"], toefl: ["toefl"], ielts: ["ielts"] };
 const audit = process.argv.includes("--audit-learning");
+const requireExamples = process.argv.includes("--require-two-examples");
+const examplePoolOut = join(root, "backend", "deck", "learning-examples.json");
+const exampleEditsFile = join(root, "deck", "learning-example-additions.json");
+const fillExamples = process.argv.includes("--fill-learning-examples");
+const collectExamples = process.argv.includes("--collect-learning-candidates");
+const wikiCandidates = process.argv.includes("--wiki-english");
+const translatedFile = join(cache, "example-translations.jsonl");
 const PER_WORD = 5; // 每个词存几条例句，用户在 2–5 条之间选
 const tatoeba = "https://downloads.tatoeba.org/exports/per_language";
 const sources = {
@@ -41,9 +49,15 @@ async function download(name, url) {
   const file = join(cache, name);
   if (existsSync(file)) return file;
   console.log(`下载 ${url}`);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  const body = Readable.fromWeb(res.body);
+  const archive = file + ".bz2";
+  let body;
+  if (url.endsWith(".bz2") && existsSync(archive)) {
+    body = createReadStream(archive);
+  } else {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    body = Readable.fromWeb(res.body);
+  }
   const temp = file + ".part";
   await pipeline(url.endsWith(".bz2") ? body.pipe(bz2()) : body, createWriteStream(temp));
   const { renameSync } = await import("node:fs");
@@ -306,6 +320,207 @@ function safeSenses(senses) {
   });
 }
 
+// 先采集 Tatoeba 的直连中英句对，再用带置信度的 WikiMatrix 补充较少见的词。
+async function* supplementalPairs() {
+  const paths = {};
+  for (const name of ["eng_sentences.tsv", "cmn_sentences.tsv", "eng-cmn_links.tsv"]) {
+    paths[name] = await download(name, sources[name]);
+  }
+  const chinese = new Map();
+  for await (const line of lines(paths["cmn_sentences.tsv"])) {
+    const [id, , zh] = line.split("\t");
+    if (zh) chinese.set(id, zh);
+  }
+  const links = new Map();
+  for await (const line of lines(paths["eng-cmn_links.tsv"])) {
+    const [en, cmn] = line.split("\t");
+    if (chinese.has(cmn) && !links.has(en)) links.set(en, cmn);
+  }
+  for await (const line of lines(paths["eng_sentences.tsv"])) {
+    const [id, , en] = line.split("\t");
+    if (links.has(id)) yield { quality: 1.5, en, rawZh: chinese.get(links.get(id)), src: `tatoeba:${id}` };
+  }
+  yield* wikiPairs();
+  if (existsSync(translatedFile)) {
+    for await (const line of lines(translatedFile)) {
+      const { en, zh, src } = JSON.parse(line);
+      yield { quality: 1.05, en, rawZh: zh, src };
+    }
+  }
+}
+
+async function* wikiPairs() {
+  const corpus = join(cache, "WikiMatrix.en-zh.tsv.gz");
+  const gz = createReadStream(corpus);
+  const stream = createGunzip();
+  gz.on("error", (err) => stream.destroy(err));
+  gz.pipe(stream);
+  let lineNo = 0;
+  for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+    lineNo++;
+    const [score, en, rawZh] = line.split("\t");
+    yield { quality: Number(score), en, rawZh, src: `wikimatrix:en-zh:${lineNo}` };
+  }
+}
+
+async function* englishCandidates() {
+  if (wikiCandidates) {
+    for await (const { en, src, quality } of wikiPairs()) {
+      if (quality >= 1.02) yield { en, src: src.replace("wikimatrix:", "wikimatrix-mt:") };
+    }
+    return;
+  }
+  const english = await download("eng_sentences.tsv", sources["eng_sentences.tsv"]);
+  for await (const line of lines(english)) {
+    const [id, , en] = line.split("\t");
+    yield { en, src: `tatoeba-mt:${id}` };
+  }
+}
+
+const phraseTokens = (text) => text.toLowerCase().replace(/[‘’]/g, "'").match(/[a-z]+(?:['-][a-z]+)*/g) ?? [];
+
+// 同时匹配单词及多词词条，避免把词组拆成互不相干的单词。
+function matchingHeadwords(tokens, byForm, maxLength) {
+  const matches = new Set();
+  for (let start = 0; start < tokens.length; start++) {
+    let phrase = "";
+    for (let end = start; end < Math.min(tokens.length, start + maxLength); end++) {
+      phrase += (end === start ? "" : " ") + tokens[end];
+      for (const word of byForm.get(phrase) ?? []) matches.add(word);
+    }
+  }
+  return matches;
+}
+
+// 只导出确有缺口的词所命中的英文候选，供离线翻译，不传递学习记录。
+async function collectLearningCandidates(words, additions) {
+  const wanted = new Map();
+  const candidates = new Map();
+  const existingSentences = new Set();
+  let maxLength = 1;
+  for (const word of words) {
+    if (word.ex.length + (additions[word.w]?.length ?? 0) >= 2) continue;
+    candidates.set(word.w, new Map());
+    for (const e of [...word.ex, ...(additions[word.w] ?? [])]) existingSentences.add(e.en);
+    for (const form of new Set([word.w, ...word.forms].map((form) => phraseTokens(form).join(" ")))) {
+      maxLength = Math.max(maxLength, form.split(" ").length);
+      if (!wanted.has(form)) wanted.set(form, []);
+      wanted.get(form).push(word.w);
+    }
+  }
+  for await (const { en, src } of englishCandidates()) {
+    if (!en || en.length > 140 || !/^[A-Z].*[.!?]$/.test(en) || /[\[\]{}<>|=\\/]|\b\d{3,}\b/.test(en) || existingSentences.has(en)) continue;
+    const tokens = phraseTokens(en);
+    if (tokens.length < 4 || tokens.length > 20) continue;
+    const hits = matchingHeadwords(tokens, wanted, maxLength);
+    if (!hits.size || unsuitableLearning(en)) continue;
+    const score = Math.abs(tokens.length - 9) + (en.slice(1).match(/\b[A-Z][a-z]+/g)?.length ?? 0);
+    for (const key of hits) {
+      const list = candidates.get(key);
+      if (list.has(en)) continue;
+      list.set(en, { src, en, score });
+      if (list.size > (wikiCandidates ? 4 : 10)) {
+        const worst = [...list.values()].reduce((a, b) => a.score <= b.score ? b : a);
+        list.delete(worst.en);
+      }
+    }
+  }
+  const unique = new Map();
+  for (const list of candidates.values()) {
+    for (const { src, en } of list.values()) unique.set(src, { src, en });
+  }
+  const path = join(cache, "example-candidates.jsonl");
+  writeFileSync(path, [...unique.values()].map((row) => JSON.stringify(row)).join("\n") + "\n");
+  console.log(`已导出 ${unique.size} 条英文候选至 ${path}`);
+}
+
+// 从现有释义提取中文词义锚点，用于剔除含目标英文词但译文错行的语料。
+function translationAnchors(senses) {
+  return [...new Set(senses.flatMap((sense) => sense.replace(/[（(][^）)]*[）)]/g, "").match(/\p{Script=Han}+/gu) ?? [])
+    .map((term) => term.replace(/^(?:使|很)/, "").replace(/[的地得]$/, ""))
+    .filter((term) => term.length > 1))];
+}
+
+// 补句只处理当前发布词库的缺口，保留已筛查的原句和核心词库的视频序号。
+async function fillLearningExamples(words, dict) {
+  const toSimplified = OpenCC.Converter({ from: "tw", to: "cn" });
+  const pending = new Map();
+  const byForm = new Map();
+  const knownAnchors = new Map(Object.entries(dict).map(([word, [, , zh]]) => [word, translationAnchors(zh)]));
+  let maxLength = 1;
+  for (const word of words) {
+    const anchors = translationAnchors(word.zh);
+    for (const form of [word.w, ...word.forms]) {
+      if (!knownAnchors.has(form)) knownAnchors.set(form, anchors);
+    }
+    if (word.ex.length >= 2) continue;
+    const forms = new Set([word.w, ...word.forms].map((form) => phraseTokens(form).join(" ")));
+    // 多词词头自身的组成词不用于判定两句是否重复。
+    const stems = new Set([...forms].flatMap((form) =>
+      form.split(" ").flatMap((token) => [token, stemEn(token)])));
+    pending.set(word.w, { anchors, count: 2 - word.ex.length, stems, seen: word.ex.map((e) => exampleFeatures(e.en, e.zh, stems)), candidates: [] });
+    for (const form of forms) {
+      maxLength = Math.max(maxLength, form.split(" ").length);
+      if (!byForm.has(form)) byForm.set(form, []);
+      byForm.get(form).push(word.w);
+    }
+  }
+  // 编辑补句按词头绑定，避免一个专门写给词组的句子被误用到组内单词。
+  const edits = JSON.parse(readFileSync(exampleEditsFile, "utf8"));
+  for (const [word, pairs] of Object.entries(edits)) {
+    const entry = pending.get(word);
+    if (!entry) continue;
+    for (const [en, zh] of pairs) {
+      const features = exampleFeatures(en, zh, entry.stems);
+      if (unsuitableLearning(en + " " + zh) || entry.seen.some((example) => isSimilarExample(example, features))) continue;
+      entry.candidates.push({ en, zh, src: "extra", features, rank: 2 });
+    }
+  }
+  for await (const { quality, en, rawZh, src } of supplementalPairs()) {
+    if (!(quality >= 1.05) || !en || !rawZh || en.length > 150 || rawZh.length > 90) continue;
+    if (!/^[A-Z].*[.!?]$/.test(en) || !/^[\p{Script=Han}“（]/u.test(rawZh)) continue;
+    if (/[\[\]{}<>|=\\/]|\b\d{3,}\b/.test(en) || /[\[\]{}<>|=\\/]|\b\d{3,}\b/.test(rawZh)) continue;
+    const tokens = phraseTokens(en);
+    if (tokens.length < 4 || tokens.length > 24 || /[^\x20-\x7e‘’“”—–]/.test(en)) continue;
+    const matches = matchingHeadwords(tokens, byForm, maxLength);
+    if (!matches.size) continue;
+    const zh = toSimplified(rawZh.trim());
+    const han = zh.match(/\p{Script=Han}/gu)?.length ?? 0;
+    if (han < Math.max(4, tokens.length * 0.55) || han / zh.length < 0.65 || unsuitableLearning(en + " " + zh)) continue;
+    if (/\b(?:lord|quran|allah|holy|buddha|marxis\w*|partisan\w*)\b|真主|菩萨|圣经|古兰经|基督教|马克思|政党|弃婴|灼伤/.test((en + " " + zh).toLowerCase())) continue;
+    const properNames = en.slice(1).match(/\b[A-Z][a-z]+/g)?.length ?? 0;
+    const content = [...new Set(tokens)].filter((token) => !stopWords.has(token) && knownAnchors.get(token)?.length);
+    const aligned = content.filter((token) => knownAnchors.get(token).some((term) => zh.includes(term))).length;
+    const mined = !src.startsWith("tatoeba:");
+    if (mined && aligned < Math.max(1, Math.ceil(content.length * 0.3))) continue;
+    const rank = quality + 0.2 * aligned / Math.max(1, content.length) - Math.abs(tokens.length - 9) * 0.009 - properNames * 0.015;
+    for (const key of matches) {
+      const entry = pending.get(key);
+      if (mined && !entry.anchors.some((term) => zh.includes(term))) continue;
+      const candidates = entry.candidates;
+      if (candidates.length === 8 && candidates.at(-1).rank >= rank) continue;
+      const features = exampleFeatures(en, zh, entry.stems);
+      if (entry.seen.some((e) => isSimilarExample(e, features))) continue;
+      const duplicate = candidates.findIndex((e) => isSimilarExample(e.features, features));
+      if (duplicate >= 0 && candidates[duplicate].rank >= rank) continue;
+      if (duplicate >= 0) candidates.splice(duplicate, 1);
+      candidates.push({ en, zh, rank, features, src });
+      candidates.sort((a, b) => b.rank - a.rank);
+      if (candidates.length > 8) candidates.pop();
+    }
+  }
+
+  const us = loadUS(await download("cmudict.dict", phoneticSources["cmudict.dict"]));
+  const uk = loadUK(await download("britfone.csv", phoneticSources["britfone.csv"]));
+  const additions = Object.create(null);
+  for (const [word, { count, candidates }] of pending) {
+    if (candidates.length) additions[word] = candidates.slice(0, count).map(({ en, zh, src }) => ({
+      en, zh, src, us: sentencePhonetic(us, en), uk: sentencePhonetic(uk, en),
+    }));
+  }
+  writeFileSync(examplePoolOut, JSON.stringify(additions) + "\n");
+}
+
 // ecdict 逐行读 ECDICT，返回每一行的字段对象。
 async function* ecdict(file) {
   let header;
@@ -323,10 +538,29 @@ async function* ecdict(file) {
 const lemmaOf = (r) => r.exchange.split("/").find((x) => x.startsWith("0:"))?.slice(2);
 
 async function main() {
-  if (audit) {
+  if (audit || fillExamples || collectExamples || requireExamples) {
     const core = JSON.parse(readFileSync(out, "utf8"));
     const data = JSON.parse(readFileSync(join(root, "backend", "deck", "learning.json"), "utf8"));
     const published = [...core.words.map((w) => Object.hasOwn(data.patches, w.w) ? data.patches[w.w] : w), ...data.words];
+    if (fillExamples) await fillLearningExamples(published, data.dict);
+    const additions = existsSync(examplePoolOut) ? JSON.parse(readFileSync(examplePoolOut, "utf8")) : {};
+    if (collectExamples) {
+      await collectLearningCandidates(published, additions);
+      return;
+    }
+    for (const word of published) {
+      const extra = (additions[word.w] ?? []).slice(0, Math.max(0, 2 - word.ex.length));
+      const forms = [word.w, ...word.forms].map((form) => ` ${phraseTokens(form).join(" ")} `);
+      const seen = new Set(word.ex.map((e) => phraseTokens(e.en).join(" ")));
+      for (const example of extra) {
+        const normalized = phraseTokens(example.en).join(" ");
+        if (!example.zh || !forms.some((form) => ` ${normalized} `.includes(form)) || seen.has(normalized)) {
+          throw new Error(`补充例句无翻译、未命中词形或重复：${word.w} / ${example.src}`);
+        }
+        seen.add(normalized);
+        word.ex.push(example);
+      }
+    }
     const flagged = published.filter((w) => unsuitableLearning(w.w) ||
       w.zh.some(unsuitableLearning) || w.ex.some((e) => unsuitableLearning(e.en + " " + e.zh)));
     const flaggedDict = Object.entries(data.dict).filter(([word, [, , zh]]) =>
@@ -335,6 +569,12 @@ async function main() {
       throw new Error(`内容筛查未通过：${flagged.map((w) => w.w).join(", ")}；查词记录：${flaggedDict.map(([w]) => w).join(", ")}`);
     }
     console.log(`内容规则检查通过：${published.length} 条词卡，${Object.keys(data.dict).length} 条查词记录`);
+    const short = published.filter((word) => word.ex.length < 2);
+    const gapFile = join(cache, "learning-example-gaps.tsv");
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(gapFile, short.map(({ w, ex }) => `${w}\t${ex.length}`).join("\n") + (short.length ? "\n" : ""));
+    console.log(`至少两条例句：${published.length - short.length}/${published.length}；不足：${short.length}，见 ${gapFile}`);
+    if (requireExamples && short.length) process.exitCode = 1;
     return;
   }
   mkdirSync(cache, { recursive: true });

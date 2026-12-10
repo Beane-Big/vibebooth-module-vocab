@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS plans (
 	total       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS plans_user ON plans (user_id, id);
+-- 词库学习进度和全局 FSRS 卡片分别保存，同一个词在不同词库可以各学一次。
+CREATE TABLE IF NOT EXISTS deck_learned (
+	user_id TEXT NOT NULL,
+	deck_id TEXT NOT NULL,
+	word TEXT NOT NULL,
+	PRIMARY KEY (user_id, deck_id, word)
+);
 -- 复习状态：data 是 FSRS 的卡片状态（JSON），due 单独存一列方便查询到期的词。
 CREATE TABLE IF NOT EXISTS cards (
 	user_id    TEXT NOT NULL,
@@ -103,6 +110,12 @@ var migrations = []string{
 	// 学这个计划一共花了几秒：翻卡片学习的时间（含再学一遍、错题学习、再次学习），退出或切到后台时不算。
 	`ALTER TABLE plans ADD COLUMN study_secs INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE plans ADD COLUMN deck_id TEXT NOT NULL DEFAULT 'core'`,
+	`CREATE INDEX IF NOT EXISTS plans_user_deck ON plans (user_id, deck_id, finished_at, id)`,
+	// 只回填有计划归属的旧作答。无法归属的全局卡片仍可复习。
+	`INSERT OR IGNORE INTO deck_learned (user_id, deck_id, word)
+	 SELECT a.user_id, p.deck_id, a.word FROM answers a
+	 JOIN plans p ON p.id = a.ref_id AND p.user_id = a.user_id
+	 WHERE a.kind = 'plan' AND EXISTS (SELECT 1 FROM json_each(p.words) WHERE value = a.word)`,
 }
 
 var ErrNotFound = errors.New("没有找到")
@@ -230,6 +243,14 @@ func (s *Store) SaveSettings(ctx context.Context, user string, st Settings) (Set
 	return st, err
 }
 
+// UseDeckStart 消耗本次选词使用的起点，保留并发切库或修改后的其他设置。
+func (s *Store) UseDeckStart(ctx context.Context, user, deckID string, start int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE settings SET data = json_set(data, '$.startN', 0)
+		WHERE user_id = ? AND coalesce(json_extract(data, '$.deckId'), 'core') = ?
+		AND json_extract(data, '$.startN') = ?`, user, deckID, start)
+	return err
+}
+
 // ResetSettings 把这个人的设置还原成默认值，学习进度不动。
 func (s *Store) ResetSettings(ctx context.Context, user string) (Settings, error) {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE user_id = ?`, user)
@@ -254,7 +275,7 @@ func (s *Store) ResetProgress(ctx context.Context, user string) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"plans", "cards", "answers", "wrongs", "tests", "progress"} {
+	for _, table := range []string{"plans", "deck_learned", "cards", "answers", "wrongs", "tests", "progress"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE user_id = ?`, user); err != nil {
 			return err
 		}
@@ -295,44 +316,47 @@ func scanPlan(row interface{ Scan(...any) error }) (*Plan, error) {
 	return &p, nil
 }
 
-// CreatePlan 新建学习计划。上一个没做完的计划直接作废（不影响已经记下的作答）。
+// CreatePlan 新建核心词库计划，只替换同词库的未完成计划。
 func (s *Store) CreatePlan(ctx context.Context, user string, words []*Word, examples int) (*Plan, error) {
-	return s.createDeckPlan(ctx, user, words, examples, "core")
+	p, _, err := s.createDeckPlan(ctx, user, words, examples, "core", false)
+	return p, err
 }
 
-func (s *Store) createDeckPlan(ctx context.Context, user string, words []*Word, examples int, deckID string, keepCurrent ...bool) (*Plan, error) {
+// createDeckPlan 在事务中检查同词库的未完成计划。created 用于只在新建时消耗起始序号。
+func (s *Store) createDeckPlan(ctx context.Context, user string, words []*Word, examples int, deckID string, keepCurrent bool) (*Plan, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	if keepCurrent {
+		p, err := scanPlan(tx.QueryRowContext(ctx, currentPlanQuery, user, deckID))
+		if !errors.Is(err, sql.ErrNoRows) {
+			return p, false, err
+		}
+	}
 	if len(words) == 0 {
-		return nil, errors.New("词库已经学完了")
+		return nil, false, errors.New("词库已经学完了")
 	}
 	list := make([]string, len(words))
 	for i, w := range words {
 		list[i] = w.W
 	}
 	data, _ := json.Marshal(list)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if len(keepCurrent) > 0 && keepCurrent[0] {
-		p, err := scanPlan(tx.QueryRowContext(ctx, `SELECT `+planCols+` FROM plans WHERE user_id = ? AND finished_at IS NULL ORDER BY id DESC LIMIT 1`, user))
-		if !errors.Is(err, sql.ErrNoRows) {
-			return p, err
-		}
-	}
 	now := s.now()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE user_id = ? AND finished_at IS NULL`, user); err != nil {
-		return nil, err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE user_id = ? AND deck_id = ? AND finished_at IS NULL`, user, deckID); err != nil {
+		return nil, false, err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO plans (user_id, first_n, words, examples, created_at, deck_id) VALUES (?, ?, ?, ?, ?, ?)`, user, words[0].N, string(data), examples, now, deckID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	id, _ := res.LastInsertId()
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.Plan(ctx, user, int(id))
+	p, err := s.Plan(ctx, user, int(id))
+	return p, true, err
 }
 
 func (s *Store) Plan(ctx context.Context, user string, id int) (*Plan, error) {
@@ -343,9 +367,20 @@ func (s *Store) Plan(ctx context.Context, user string, id int) (*Plan, error) {
 	return p, err
 }
 
-// CurrentPlan 是还没做完测试的那个计划，没有时返回 nil。
-func (s *Store) CurrentPlan(ctx context.Context, user string) (*Plan, error) {
-	p, err := scanPlan(s.db.QueryRowContext(ctx, `SELECT `+planCols+` FROM plans WHERE user_id = ? AND finished_at IS NULL ORDER BY id DESC LIMIT 1`, user))
+const currentPlanQuery = `SELECT ` + planCols + ` FROM plans WHERE user_id = ? AND deck_id = ? AND finished_at IS NULL ORDER BY id DESC LIMIT 1`
+
+// CurrentPlan 只返回指定词库的未完成计划。
+func (s *Store) CurrentPlan(ctx context.Context, user, deckID string) (*Plan, error) {
+	p, err := scanPlan(s.db.QueryRowContext(ctx, currentPlanQuery, user, deckID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return p, err
+}
+
+// LastDeckPlan 给首页提供当前词库最近完成的计划，历史页仍展示全部词库。
+func (s *Store) LastDeckPlan(ctx context.Context, user, deckID string) (*Plan, error) {
+	p, err := scanPlan(s.db.QueryRowContext(ctx, `SELECT `+planCols+` FROM plans WHERE user_id = ? AND deck_id = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1`, user, deckID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -480,6 +515,15 @@ func (s *Store) Record(ctx context.Context, user string, a Answer, tz, clear int
 	if _, err := tx.ExecContext(ctx, `INSERT INTO answers (user_id, word, kind, ref_id, mode, ok, rating, answer, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		user, a.Word, a.Kind, a.RefID, a.Mode, a.OK, a.Rating, a.Answer, now); err != nil {
 		return err
+	}
+
+	// 只让属于这份计划的作答推进该计划的词库进度。
+	if a.Kind == "plan" {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO deck_learned (user_id, deck_id, word)
+			SELECT user_id, deck_id, ? FROM plans WHERE user_id = ? AND id = ?
+			AND EXISTS (SELECT 1 FROM json_each(plans.words) WHERE value = ?)`, a.Word, user, a.RefID, a.Word); err != nil {
+			return err
+		}
 	}
 
 	// 复习计划
@@ -648,20 +692,28 @@ func scanTest(row interface{ Scan(...any) error }) (*Test, error) {
 	return &t, nil
 }
 
-// Learned 是学过的词（有复习记录的），since 不为零时只要这之后学的。
-// LearnedSet 是学过的词（有复习记录的）。
-func (s *Store) LearnedSet(ctx context.Context, user string) (map[string]bool, error) {
-	list, err := s.Learned(ctx, user, time.Time{})
+// LearnedByDeck 按词库整理已做过计划测试的词。复习记录不会改变词库进度。
+func (s *Store) LearnedByDeck(ctx context.Context, user string) (map[string]map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT deck_id, word FROM deck_learned WHERE user_id = ?`, user)
 	if err != nil {
 		return nil, err
 	}
-	set := make(map[string]bool, len(list))
-	for _, w := range list {
-		set[w] = true
+	defer rows.Close()
+	decks := map[string]map[string]bool{}
+	for rows.Next() {
+		var id, word string
+		if err := rows.Scan(&id, &word); err != nil {
+			return nil, err
+		}
+		if decks[id] == nil {
+			decks[id] = map[string]bool{}
+		}
+		decks[id][word] = true
 	}
-	return set, nil
+	return decks, rows.Err()
 }
 
+// Learned 是全局复习词表，since 不为零时只要这之后学的。
 func (s *Store) Learned(ctx context.Context, user string, since time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT word FROM cards WHERE user_id = ? AND learned_at >= ? ORDER BY learned_at`, user, since)
 	if err != nil {

@@ -109,11 +109,12 @@ func (h *handlers) register(api *http.ServeMux) {
 		if fail(w, err) {
 			return
 		}
-		learned, err := h.store.LearnedSet(r.Context(), user)
+		byDeck, err := h.store.LearnedByDeck(r.Context(), user)
 		if fail(w, err) {
 			return
 		}
 		deck := h.learningDeck(st)
+		learned := byDeck[deck.ID]
 		next, nextWord := NextPos(deck.Ordered(st.Order, user), learned)
 		deckLearned := 0
 		for _, word := range deck.Words {
@@ -121,7 +122,7 @@ func (h *handlers) register(api *http.ServeMux) {
 				deckLearned++
 			}
 		}
-		plan, err := h.store.CurrentPlan(r.Context(), user)
+		plan, err := h.store.CurrentPlan(r.Context(), user, deck.ID)
 		if fail(w, err) {
 			return
 		}
@@ -139,14 +140,14 @@ func (h *handlers) register(api *http.ServeMux) {
 		}
 		// 上一个做完的计划和它答错过几个词：没有进行中的计划时，首页给“错题学习”入口用。
 		var last map[string]any
-		if done, err := h.store.Plans(r.Context(), user); fail(w, err) {
+		if done, err := h.store.LastDeckPlan(r.Context(), user, deck.ID); fail(w, err) {
 			return
-		} else if len(done) > 0 {
-			missed, err := h.store.PlanMissed(r.Context(), user, done[0].ID)
+		} else if done != nil {
+			missed, err := h.store.PlanMissed(r.Context(), user, done.ID)
 			if fail(w, err) {
 				return
 			}
-			last = map[string]any{"id": done[0].ID, "missed": len(h.known(missed))}
+			last = map[string]any{"id": done.ID, "missed": len(h.known(missed))}
 		}
 		if plan != nil {
 			plan.Words = h.known(plan.Words)
@@ -268,23 +269,24 @@ func (h *handlers) register(api *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
 			return
 		}
-		learned, err := h.store.LearnedSet(r.Context(), user)
+		byDeck, err := h.store.LearnedByDeck(r.Context(), user)
 		if fail(w, err) {
 			return
 		}
 		deck := h.learningDeck(st)
+		learned := byDeck[deck.ID]
+		ordered := deck.Ordered(st.Order, user)
 		if in.From <= 0 {
-			in.From, _ = NextPos(deck.Ordered(st.Order, user), learned)
+			in.From, _ = NextPos(ordered, learned)
 		}
-		plan, err := h.store.createDeckPlan(r.Context(), user, Pick(deck.Ordered(st.Order, user), in.From, in.Count, learned), in.Examples, deck.ID, in.KeepCurrent)
+		plan, created, err := h.store.createDeckPlan(r.Context(), user, Pick(ordered, in.From, in.Count, learned), in.Examples, deck.ID, in.KeepCurrent)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		// “从第几个词开始”只管下一个计划，用过就回到接着学。
-		if usedStart {
-			st.StartN = 0
-			if _, err := h.store.SaveSettings(r.Context(), user, st); fail(w, err) {
+		if usedStart && created {
+			if fail(w, h.store.UseDeckStart(r.Context(), user, deck.ID, st.StartN)) {
 				return
 			}
 		}
