@@ -29,6 +29,8 @@ const learning = process.argv.includes("--learning");
 const examTags = { cet4: ["cet4"], cet6: ["cet4", "cet6"], graduate: ["ky"], toefl: ["toefl"], ielts: ["ielts"] };
 const audit = process.argv.includes("--audit-learning");
 const requireExamples = process.argv.includes("--require-two-examples");
+const requireFiveExamples = process.argv.includes("--require-five-examples");
+const withoutWiki = process.argv.includes("--without-wiki");
 const examplePoolOut = join(root, "backend", "deck", "learning-examples.json");
 const exampleEditsFile = join(root, "deck", "learning-example-additions.json");
 const curatedCoreFile = join(root, "deck", "learning-core-curated.json");
@@ -356,7 +358,7 @@ async function* supplementalPairs() {
     const [id, , en] = line.split("\t");
     if (links.has(id)) yield { quality: 1.5, en, rawZh: chinese.get(links.get(id)), src: `tatoeba:${id}` };
   }
-  yield* wikiPairs();
+  if (!withoutWiki) yield* wikiPairs();
   if (existsSync(translatedFile)) {
     for await (const line of lines(translatedFile)) {
       const { en, zh, src } = JSON.parse(line);
@@ -415,7 +417,7 @@ async function collectLearningCandidates(words, additions) {
   const existingSentences = new Set();
   let maxLength = 1;
   for (const word of words) {
-    if (word.ex.length + (additions[word.w]?.length ?? 0) >= 2) continue;
+    if (word.ex.length + (additions[word.w]?.length ?? 0) >= PER_WORD) continue;
     candidates.set(word.w, new Map());
     for (const e of [...word.ex, ...(additions[word.w] ?? [])]) existingSentences.add(e.en);
     for (const form of new Set([word.w, ...word.forms].map((form) => phraseTokens(form).join(" ")))) {
@@ -463,18 +465,20 @@ async function fillLearningExamples(words, dict) {
   const pending = new Map();
   const byForm = new Map();
   const knownAnchors = new Map(Object.entries(dict).map(([word, [, , zh]]) => [word, translationAnchors(zh)]));
+  const additions = existsSync(examplePoolOut) ? JSON.parse(readFileSync(examplePoolOut, "utf8")) : Object.create(null);
   let maxLength = 1;
   for (const word of words) {
     const anchors = translationAnchors(word.zh);
     for (const form of [word.w, ...word.forms]) {
       if (!knownAnchors.has(form)) knownAnchors.set(form, anchors);
     }
-    if (word.ex.length >= 2) continue;
+    const existing = [...word.ex, ...(additions[word.w] ?? [])];
+    if (existing.length >= PER_WORD) continue;
     const forms = new Set([word.w, ...word.forms].map((form) => phraseTokens(form).join(" ")));
     // 多词词头自身的组成词不用于判定两句是否重复。
     const stems = new Set([...forms].flatMap((form) =>
       form.split(" ").flatMap((token) => [token, stemEn(token)])));
-    pending.set(word.w, { anchors, count: 2 - word.ex.length, stems, seen: word.ex.map((e) => exampleFeatures(e.en, e.zh, stems)), candidates: [] });
+    pending.set(word.w, { anchors, count: PER_WORD - existing.length, stems, seen: existing.map((e) => exampleFeatures(e.en, e.zh, stems)), candidates: [] });
     for (const form of forms) {
       maxLength = Math.max(maxLength, form.split(" ").length);
       if (!byForm.has(form)) byForm.set(form, []);
@@ -528,11 +532,12 @@ async function fillLearningExamples(words, dict) {
 
   const us = loadUS(await download("cmudict.dict", phoneticSources["cmudict.dict"]));
   const uk = loadUK(await download("britfone.csv", phoneticSources["britfone.csv"]));
-  const additions = Object.create(null);
   for (const [word, { count, candidates }] of pending) {
-    if (candidates.length) additions[word] = candidates.slice(0, count).map(({ en, zh, src }) => ({
+    if (!candidates.length) continue;
+    const appended = candidates.slice(0, count).map(({ en, zh, src }) => ({
       en, zh, src, us: sentencePhonetic(us, en), uk: sentencePhonetic(uk, en),
     }));
+    additions[word] = [...(additions[word] ?? []), ...appended];
   }
   writeFileSync(examplePoolOut, JSON.stringify(additions) + "\n");
 }
@@ -554,7 +559,7 @@ async function* ecdict(file) {
 const lemmaOf = (r) => r.exchange.split("/").find((x) => x.startsWith("0:"))?.slice(2);
 
 async function main() {
-  if (audit || fillExamples || collectExamples || requireExamples) {
+  if (audit || fillExamples || collectExamples || requireExamples || requireFiveExamples) {
     const core = JSON.parse(readFileSync(out, "utf8"));
     const data = JSON.parse(readFileSync(join(root, "backend", "deck", "learning.json"), "utf8"));
     const published = [...core.words.map((w) => Object.hasOwn(data.patches, w.w) ? data.patches[w.w] : w), ...data.words];
@@ -565,7 +570,7 @@ async function main() {
       return;
     }
     for (const word of published) {
-      const extra = (additions[word.w] ?? []).slice(0, Math.max(0, 2 - word.ex.length));
+      const extra = (additions[word.w] ?? []).slice(0, Math.max(0, PER_WORD - word.ex.length));
       const forms = [word.w, ...word.forms].map((form) => ` ${phraseTokens(form).join(" ")} `);
       const seen = new Set(word.ex.map((e) => phraseTokens(e.en).join(" ")));
       for (const example of extra) {
@@ -594,12 +599,12 @@ async function main() {
       throw new Error(`内容筛查未通过：${flagged.map((w) => w.w).join(", ")}；查词记录：${flaggedDict.map(([w]) => w).join(", ")}`);
     }
     console.log(`内容规则检查通过：${published.length} 条词卡，${Object.keys(data.dict).length} 条查词记录`);
-    const short = published.filter((word) => word.ex.length < 2);
+    const short = published.filter((word) => word.ex.length < PER_WORD);
     const gapFile = join(cache, "learning-example-gaps.tsv");
     mkdirSync(cache, { recursive: true });
     writeFileSync(gapFile, short.map(({ w, ex }) => `${w}\t${ex.length}`).join("\n") + (short.length ? "\n" : ""));
-    console.log(`至少两条例句：${published.length - short.length}/${published.length}；不足：${short.length}，见 ${gapFile}`);
-    if (requireExamples && short.length) process.exitCode = 1;
+    console.log(`五条例句：${published.length - short.length}/${published.length}；不足：${short.length}，见 ${gapFile}`);
+    if ((requireFiveExamples && short.length) || (requireExamples && published.some((word) => word.ex.length < 2))) process.exitCode = 1;
     return;
   }
   mkdirSync(cache, { recursive: true });

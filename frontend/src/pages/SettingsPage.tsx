@@ -167,7 +167,7 @@ export default function SettingsPage() {
     <>
       <main className="content">
         <SettingsList title="设置">
-          <Group title="学习计划">
+          <Group title="学习计划" footer="词数、顺序和起点会调整当前词之后尚未学习的部分。已进入计划测试时，从下一批生效。">
             <Row label="每次学几个词">{num("planWords", 1, 100)}</Row>
             <Row label="学习顺序">
               <Select value={s.order} onChange={(v) => set("order", v)} options={(Object.keys(orderNames) as Order[]).map((o) => [o, orderNames[o]])} />

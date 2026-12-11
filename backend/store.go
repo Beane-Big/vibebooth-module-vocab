@@ -221,9 +221,15 @@ func (s *Settings) Normalize() {
 }
 
 func (s *Store) Settings(ctx context.Context, user string) (Settings, error) {
+	return readSettings(ctx, s.db, user)
+}
+
+func readSettings(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, user string) (Settings, error) {
 	st := defaultSettings()
 	var data string
-	err := s.db.QueryRowContext(ctx, `SELECT data FROM settings WHERE user_id = ?`, user).Scan(&data)
+	err := db.QueryRowContext(ctx, `SELECT data FROM settings WHERE user_id = ?`, user).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
@@ -238,9 +244,15 @@ func (s *Store) Settings(ctx context.Context, user string) (Settings, error) {
 }
 
 func (s *Store) SaveSettings(ctx context.Context, user string, st Settings) (Settings, error) {
+	return writeSettings(ctx, s.db, user, st)
+}
+
+func writeSettings(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, user string, st Settings) (Settings, error) {
 	st.Normalize()
 	data, _ := json.Marshal(st)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO settings (user_id, data) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET data = excluded.data`, user, string(data))
+	_, err := db.ExecContext(ctx, `INSERT INTO settings (user_id, data) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET data = excluded.data`, user, string(data))
 	return st, err
 }
 
