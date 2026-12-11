@@ -89,6 +89,16 @@ func TestRelearningPersistsOnFirstCard(t *testing.T) {
 			t.Fatalf("step %+v: %+v, %v", step, got, err)
 		}
 	}
+	if err := store.savePlanPos(ctx, "user", plan.ID, 6, false, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SavePlanPos(ctx, "user", plan.ID, 7, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Plan(ctx, "user", plan.ID)
+	if err != nil || got.Pos != 7 || got.Examples != 5 {
+		t.Fatalf("恢复进度时应沿用页码对应的例句数：%+v, %v", got, err)
+	}
 }
 
 func TestPlanFlow(t *testing.T) {

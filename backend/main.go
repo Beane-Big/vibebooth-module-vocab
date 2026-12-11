@@ -317,14 +317,19 @@ func (h *handlers) register(api *http.ServeMux) {
 	})
 	api.HandleFunc("PUT /api/vocab/plans/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Pos     int  `json:"pos"`
-			Learned bool `json:"learned"`
+			Pos      int  `json:"pos"`
+			Learned  bool `json:"learned"`
+			Examples int  `json:"examples"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
 		id, _ := strconv.Atoi(r.PathValue("id"))
-		if fail(w, h.store.SavePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned)) {
+		if in.Examples != 0 && (in.Examples < 2 || in.Examples > 5) {
+			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
+			return
+		}
+		if fail(w, h.store.savePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned, in.Examples)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

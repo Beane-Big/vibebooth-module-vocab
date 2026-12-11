@@ -114,3 +114,12 @@ export type Page = { word: Word; example: number };
 export function pagesOf(words: Word[], examples: number): Page[] {
   return words.flatMap((word) => [{ word, example: -1 }, ...word.ex.slice(0, examples).map((_, i) => ({ word, example: i }))]);
 }
+
+// 改变例句数时，页码应仍指向同一个词；当前例句被隐藏时回到该词的最后一张可见卡。
+export function remapPage(words: Word[], pos: number, previous: number, current: number): number {
+  if (previous === current || !words.length) return pos;
+  const oldPages = pagesOf(words, previous);
+  const page = oldPages[Math.min(pos, oldPages.length - 1)];
+  const visibleExample = Math.min(page.example, current - 1);
+  return pagesOf(words, current).findIndex(({ word, example }) => word === page.word && example === visibleExample);
+}

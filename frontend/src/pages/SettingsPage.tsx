@@ -168,14 +168,13 @@ export default function SettingsPage() {
       <main className="content">
         <SettingsList title="设置">
           <Group title="学习计划">
-            <Row label="词库与评测"><a href={root + "learning/?guide"}>打开学习指引</a></Row>
             <Row label="每次学几个词">{num("planWords", 1, 100)}</Row>
             <Row label="学习顺序">
               <Select value={s.order} onChange={(v) => set("order", v)} options={(Object.keys(orderNames) as Order[]).map((o) => [o, orderNames[o]])} />
             </Row>
             {/* 随机顺序的“第几个”没有意义，不显示。 */}
             {s.order !== "random" && <Row label="从第几个词开始">{num("startN", 0, 99999, "不填")}</Row>}
-            <Row label="每个词几条例句">
+            <Row label="每个词最多显示几条例句">
               <Select value={s.examples} onChange={(v) => set("examples", v)} options={[2, 3, 4, 5].map((n) => [n, `${n} 条`])} />
             </Row>
           </Group>

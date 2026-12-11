@@ -411,11 +411,18 @@ func (s *Store) Plans(ctx context.Context, user string) ([]*Plan, error) {
 
 // SavePlanPos 记下学到第几页；learned 表示整批词已经学完，下一步是计划测试。
 func (s *Store) SavePlanPos(ctx context.Context, user string, id, pos int, learned bool) error {
-	q := `UPDATE plans SET pos = ?, relearning = (learned_at IS NOT NULL AND finished_at IS NULL) WHERE user_id = ? AND id = ?`
-	args := []any{pos, user, id}
+	return s.savePlanPos(ctx, user, id, pos, learned, 0)
+}
+
+// 保存页码时一并保存该页码所用的例句数。旧客户端传 0，沿用原来的排版。
+func (s *Store) savePlanPos(ctx context.Context, user string, id, pos int, learned bool, examples int) error {
+	q := `UPDATE plans SET pos = ?, examples = CASE WHEN finished_at IS NULL THEN COALESCE(NULLIF(?, 0), examples) ELSE examples END,
+		relearning = (learned_at IS NOT NULL AND finished_at IS NULL) WHERE user_id = ? AND id = ?`
+	args := []any{pos, examples, user, id}
 	if learned {
-		q = `UPDATE plans SET pos = ?, relearning = 0, learned_at = COALESCE(learned_at, ?) WHERE user_id = ? AND id = ? AND finished_at IS NULL`
-		args = []any{pos, s.now(), user, id}
+		q = `UPDATE plans SET pos = ?, examples = COALESCE(NULLIF(?, 0), examples),
+			relearning = 0, learned_at = COALESCE(learned_at, ?) WHERE user_id = ? AND id = ? AND finished_at IS NULL`
+		args = []any{pos, examples, s.now(), user, id}
 	}
 	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {

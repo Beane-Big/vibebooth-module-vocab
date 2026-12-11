@@ -6,6 +6,7 @@ import Quiz from "../components/Quiz";
 import { useStudyTimer } from "../components/useStudyTimer";
 import { root } from "../components/Nav";
 import WordList from "../components/WordList";
+import { remapPage } from "../components/WordCard";
 import styles from "./pages.module.css";
 
 // 上次计划测试选的题型记在这台设备上，下次默认选上。
@@ -50,12 +51,14 @@ export default function Study() {
         }
         setSettings(home.settings);
         let p = await api.plan(home.plan.id);
+        const examples = p.item.finishedAt ? p.item.examples : home.settings.examples;
+        const start = remapPage(p.words, p.item.pos, p.item.examples, examples);
         if (p.item.learnedAt) {
           setPhase("pick");
           // 即使停在第一张卡，“再学一遍”也已经开始。
           if (p.words.length && new URLSearchParams(location.search).has("again")) {
             try {
-              await api.savePlanPos(p.item.id, p.item.pos);
+              await api.savePlanPos(p.item.id, start, false, examples);
               p = { ...p, item: { ...p.item, relearning: true } };
               setPhase("learn");
             } catch (err) {
@@ -63,7 +66,8 @@ export default function Study() {
             }
           }
         }
-        setStart(p.item.pos);
+        setStart(start);
+        p = { ...p, item: { ...p.item, examples } };
         setPlan(p);
       })
       .catch((err) => setError(errorText(err)));
@@ -79,7 +83,7 @@ export default function Study() {
   const { item, words } = plan;
 
   function savePosition(pos: number, learned = false) {
-    const saved = pendingPosition.current.then(() => api.savePlanPos(item.id, pos, learned));
+    const saved = pendingPosition.current.then(() => api.savePlanPos(item.id, pos, learned, item.examples));
     pendingPosition.current = saved.catch(() => {});
     return saved;
   }

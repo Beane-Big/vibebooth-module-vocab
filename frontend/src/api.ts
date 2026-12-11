@@ -135,7 +135,7 @@ export const api = {
   createPlan: (p: { from?: number; count?: number; examples?: number; keepCurrent?: boolean } = {}) => request<WithWords<Plan>>(`${base}/plans`, post(p)),
   plan: (id: number) => request<WithWords<Plan>>(`${base}/plans/${id}`),
   plans: () => request<Plan[]>(`${base}/plans`),
-  savePlanPos: (id: number, pos: number, learned = false) => request<void>(`${base}/plans/${id}`, { method: "PUT", body: JSON.stringify({ pos, learned }), keepalive: true }),
+  savePlanPos: (id: number, pos: number, learned = false, examples?: number) => request<void>(`${base}/plans/${id}`, { method: "PUT", body: JSON.stringify({ pos, learned, examples }), keepalive: true }),
   // 记学习时长；keepalive 让离开页面时发的这一次也能发完。
   studyTime: (id: number, secs: number) => request<void>(`${base}/plans/${id}/time`, { method: "POST", body: JSON.stringify({ secs }), keepalive: true }),
   finishPlan: (id: number) => request<WithWords<Plan>>(`${base}/plans/${id}/finish`, { method: "POST" }),
