@@ -53,6 +53,11 @@ func LoadDeck(data []byte) (*Deck, error) {
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, fmt.Errorf("解析词库失败: %w", err)
 	}
+	d.index()
+	return &d, nil
+}
+
+func (d *Deck) index() {
 	d.byW = make(map[string]*Word, len(d.Words))
 	d.byF = make([]*Word, len(d.Words))
 	for i := range d.Words {
@@ -61,11 +66,13 @@ func LoadDeck(data []byte) (*Deck, error) {
 	}
 	sort.Slice(d.byF, func(i, j int) bool { return d.byF[i].F < d.byF[j].F })
 	d.prepareChoices()
-	return &d, nil
 }
 
 // Get 按单词取词条；词库更新后删掉的词返回 nil。
 func (d *Deck) Get(w string) *Word { return d.byW[w] }
+
+// Has 判断单词是否还在当前词库里。
+func (d *Deck) Has(w string) bool { return d.byW[w] != nil }
 
 // Lookup 按顺序取一组词，跳过词库里已经没有的。
 func (d *Deck) Lookup(ws []string) []*Word {
@@ -108,6 +115,9 @@ func (d *Deck) Ordered(order, user string) []*Word {
 	out := make([]*Word, len(d.Words))
 	for i := range d.Words {
 		out[i] = &d.Words[i]
+	}
+	if d.ID == "core" {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].W < out[j].W })
 	}
 	return out
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, orderNames, request, type Order, type Settings, type Stats } from "../api";
 import Icon from "../components/Icon";
+import { root } from "../components/Nav";
 import { ActionRow, Group, NumberInput, Row, Select, SettingsList, Stepper, Switch } from "../components/SettingsList";
 import Sheet from "../components/Sheet";
 import { canSpeak, speak } from "../speech";
@@ -22,6 +23,8 @@ export default function SettingsPage() {
   const [resetError, setResetError] = useState("");
   const [error, setError] = useState("");
   const pending = useRef<Settings | null>(null); // 还没保存的设置
+  const saving = useRef<Promise<Settings | undefined> | undefined>(undefined);
+  const restoringSettings = useRef(false);
   const timer = useRef(0);
   const version = useRef(0); // 每次改动加 1；保存回来时已经又改过了，就不用服务器的结果覆盖界面
   const hide = useRef(0);
@@ -45,24 +48,32 @@ export default function SettingsPage() {
   }
 
   async function runReset() {
+    if (restoringSettings.current) return;
     setResetting(true);
     setResetError("");
     try {
       if (reset === "settings") {
-        // 还没发出去的改动作废，免得保存回来又把默认值盖掉。
+        // 丢弃尚未发送的编辑，等已发出的请求结束后再还原。
+        restoringSettings.current = true;
         clearTimeout(timer.current);
         pending.current = null;
         version.current++;
+        await saving.current?.catch(() => {});
         setS(await api.resetSettings());
         done("设置已还原");
       } else {
+        // 先等自动保存结束，避免页面跳转时旧设置把已重置的引导状态写回来。
+        await flush();
+        await saving.current;
+        if (pending.current) throw new Error("设置尚未保存，请重试。");
         await api.resetProgress();
-        done("学习进度已清空");
+        location.replace(root + "learning/?guide");
       }
       setReset("");
     } catch (err) {
       setResetError(errorText(err));
     } finally {
+      restoringSettings.current = false;
       setResetting(false);
     }
   }
@@ -73,15 +84,23 @@ export default function SettingsPage() {
     if (!next) return;
     pending.current = null;
     const v = version.current;
+    const saveRequest = (saving.current ?? Promise.resolve()).catch(() => {}).then(() => {
+      if (!restoringSettings.current) return api.saveSettings(next);
+    });
+    saving.current = saveRequest;
     try {
-      const saved = await api.saveSettings(next);
+      const saved = await saveRequest;
+      if (!saved || restoringSettings.current) return;
       // 服务器会把越界的值拉回范围内，没有新改动时用它的结果。
       if (v === version.current) setS(saved);
       setStatus((x) => (x === "failed" ? "" : x)); // 之前失败过、这次存上了，把失败提示收起来
     } catch (err) {
+      if (restoringSettings.current) return;
       pending.current ??= next;
       setStatus("failed");
       setError(errorText(err));
+    } finally {
+      if (saving.current === saveRequest) saving.current = undefined;
     }
   }
 
@@ -116,6 +135,7 @@ export default function SettingsPage() {
   }
   // 改一项：界面立刻变，停下 saveDelay 后保存。save 为假时只改界面（数字框还没填完，比如清空了准备重新输入）。
   const set = <K extends keyof Settings>(k: K, v: Settings[K], save = true) => {
+    if (restoringSettings.current) return;
     const next = { ...s, [k]: v };
     setS(next);
     version.current++;
@@ -147,14 +167,14 @@ export default function SettingsPage() {
     <>
       <main className="content">
         <SettingsList title="设置">
-          <Group title="学习计划">
+          <Group title="学习计划" footer="词数、顺序和起点会调整当前词之后尚未学习的部分。已进入计划测试时，从下一批生效。">
             <Row label="每次学几个词">{num("planWords", 1, 100)}</Row>
             <Row label="学习顺序">
               <Select value={s.order} onChange={(v) => set("order", v)} options={(Object.keys(orderNames) as Order[]).map((o) => [o, orderNames[o]])} />
             </Row>
             {/* 随机顺序的“第几个”没有意义，不显示。 */}
             {s.order !== "random" && <Row label="从第几个词开始">{num("startN", 0, 99999, "不填")}</Row>}
-            <Row label="每个词几条例句">
+            <Row label="每个词最多显示几条例句">
               <Select value={s.examples} onChange={(v) => set("examples", v)} options={[2, 3, 4, 5].map((n) => [n, `${n} 条`])} />
             </Row>
           </Group>

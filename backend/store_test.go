@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -19,12 +20,87 @@ func newTestStore(t *testing.T) (*Store, *Deck, *time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = s.db.Close() })
 	now := time.Date(2026, 11, 3, 4, 0, 0, 0, time.UTC) // 北京时间 12 点
 	s.now = func() time.Time { return now }
 	return s, deck, &now
 }
 
 const cn = -480
+
+func TestDeckLearningBackfillUsesPlanDeck(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := s.createDeckPlan(ctx, "u1", []*Word{{W: "apple", N: 1}}, 2, "primary", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO answers (user_id, word, kind, ref_id, mode, ok, at)
+		VALUES ('u1', 'apple', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP),
+		       ('u2', 'apple', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP),
+		       ('u1', 'book', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP)`, plan.ID, plan.ID, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	got, err := s.LearnedByDeck(ctx, "u1")
+	want := map[string]map[string]bool{"primary": {"apple": true}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("只应回填原计划所属词库和词头：%v %v", got, err)
+	}
+	other, err := s.LearnedByDeck(ctx, "u2")
+	if err != nil || len(other) != 0 {
+		t.Fatalf("不能把另一账号的作答归入这份计划：%v %v", other, err)
+	}
+}
+
+func TestRelearningPersistsOnFirstCard(t *testing.T) {
+	ctx := context.Background()
+	store, deck, _ := newTestStore(t)
+	plan, err := store.CreatePlan(ctx, "user", deck.Range(1, 3), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		pos                 int
+		learned, relearning bool
+	}{
+		{1, false, false},
+		{0, true, false},
+		{0, false, true},
+		{2, false, true},
+		{0, false, true},
+		{0, true, false},
+	} {
+		if err := store.SavePlanPos(ctx, "user", plan.ID, step.pos, step.learned); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.Plan(ctx, "user", plan.ID)
+		if err != nil || got.Pos != step.pos || got.Relearning != step.relearning || got.OriginalWordCount != 3 {
+			t.Fatalf("step %+v: %+v, %v", step, got, err)
+		}
+	}
+	if err := store.savePlanPos(ctx, "user", plan.ID, 6, false, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SavePlanPos(ctx, "user", plan.ID, 7, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Plan(ctx, "user", plan.ID)
+	if err != nil || got.Pos != 7 || got.Examples != 5 {
+		t.Fatalf("恢复进度时应沿用页码对应的例句数：%+v, %v", got, err)
+	}
+}
 
 func TestPlanFlow(t *testing.T) {
 	ctx := context.Background()
@@ -49,24 +125,24 @@ func TestPlanFlow(t *testing.T) {
 	if done.Correct != 2 || done.Total != 3 {
 		t.Fatalf("score = %d/%d", done.Correct, done.Total)
 	}
-	if cur, _ := s.CurrentPlan(ctx, "u1"); cur != nil {
+	if cur, _ := s.CurrentPlan(ctx, "u1", "core"); cur != nil {
 		t.Fatal("测试做完后不该还有当前计划")
 	}
 	wrongs, _ := s.Wrongs(ctx, "u1", false)
 	if len(wrongs) != 1 || wrongs[0].Word != p.Words[0] {
 		t.Fatalf("wrongs = %+v", wrongs)
 	}
-	st, _ := s.Stats(ctx, "u1", cn)
+	st, _ := s.Stats(ctx, "u1", cn, deck.Has)
 	if st.Learned != 3 || st.Wrong != 1 || st.Streak != 1 || st.Due != 0 {
 		t.Fatalf("stats = %+v", st)
 	}
 	// 一天后答错的那个词到期，两天后全部到期（Again 和 Good 的首次间隔按天算）。
 	*now = now.AddDate(0, 0, 1)
-	due, _, _ := s.Due(ctx, "u1", cn, 100)
+	due, _, _ := s.Due(ctx, "u1", cn, 100, deck.Has)
 	if len(due) == 0 || due[0] != p.Words[0] {
 		t.Fatalf("due = %v", due)
 	}
-	st, _ = s.Stats(ctx, "u1", cn)
+	st, _ = s.Stats(ctx, "u1", cn, deck.Has)
 	if st.Streak != 1 {
 		t.Fatalf("今天还没学，连续天数应算到昨天: %d", st.Streak)
 	}
@@ -165,7 +241,7 @@ func TestTestWrongDueTomorrow(t *testing.T) {
 	}
 	s.Record(ctx, "u1", Answer{Word: w, Kind: "test", RefID: tt.ID, Mode: "look", OK: false}, cn, 3)
 	*now = now.Add(14 * time.Hour) // 北京时间第二天 2 点
-	if due, _, _ := s.Due(ctx, "u1", cn, 10); len(due) != 1 {
+	if due, _, _ := s.Due(ctx, "u1", cn, 10, deck.Has); len(due) != 1 {
 		t.Fatalf("检测答错的词明天应该复习: %v", due)
 	}
 	done, _ := s.FinishTest(ctx, "u1", tt.ID)
@@ -174,7 +250,7 @@ func TestTestWrongDueTomorrow(t *testing.T) {
 	}
 	// 没学过的词检测答错不建复习卡片。
 	s.Record(ctx, "u1", Answer{Word: deck.Words[30].W, Kind: "test", Mode: "look", OK: false}, cn, 3)
-	if st, _ := s.Stats(ctx, "u1", cn); st.Learned != 1 {
+	if st, _ := s.Stats(ctx, "u1", cn, deck.Has); st.Learned != 1 {
 		t.Fatalf("learned = %d", st.Learned)
 	}
 }
@@ -328,6 +404,7 @@ func TestReset(t *testing.T) {
 	s, deck, _ := newTestStore(t)
 	st := defaultSettings()
 	st.PlanWords = 7
+	st.Guided = true
 	for _, u := range []string{"u1", "u2"} {
 		if _, err := s.SaveSettings(ctx, u, st); err != nil {
 			t.Fatal(err)
@@ -347,7 +424,7 @@ func TestReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := func(u string) (n int) {
-		for _, table := range []string{"plans", "cards", "answers", "wrongs", "tests"} {
+		for _, table := range []string{"plans", "deck_learned", "cards", "answers", "wrongs", "tests"} {
 			var c int
 			s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE user_id = ?`, u).Scan(&c)
 			n += c
@@ -360,16 +437,69 @@ func TestReset(t *testing.T) {
 	if count("u2") == 0 {
 		t.Fatal("别人的进度不该被清掉")
 	}
-	if got, _ := s.Settings(ctx, "u1"); got.PlanWords != 7 {
-		t.Fatal("清空进度不该动设置")
+	if got, err := s.Settings(ctx, "u1"); err != nil || got.PlanWords != 7 || got.Guided {
+		t.Fatalf("清空进度后应保留学习词数并重新开启指引：%+v %v", got, err)
 	}
-	if got, _ := s.ResetSettings(ctx, "u1"); got != defaultSettings() {
+	if got, _ := s.ResetSettings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后应是默认设置")
 	}
-	if got, _ := s.Settings(ctx, "u1"); got != defaultSettings() {
+	if got, _ := s.Settings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后再读应是默认设置")
 	}
-	if got, _ := s.Settings(ctx, "u2"); got.PlanWords != 7 {
+	if got, _ := s.Settings(ctx, "u2"); got.PlanWords != 7 || !got.Guided {
 		t.Fatal("别人的设置不该被还原")
+	}
+}
+
+// 词库更新后被移除/替换的旧词，不应再计入首页待复习、已学、错题本数量，也不应占复习列表名额。
+func TestRemovedDeckWordsIgnoredInStatsAndDue(t *testing.T) {
+	ctx := context.Background()
+	s, deck, now := newTestStore(t)
+	valid := deck.Words[0].W
+	removed := "removed_word_not_in_deck"
+
+	if err := s.Record(ctx, "u1", Answer{Word: removed, Kind: "plan", Mode: "look", OK: false}, cn, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Record(ctx, "u1", Answer{Word: valid, Kind: "plan", Mode: "look", OK: false}, cn, 3); err != nil {
+		t.Fatal(err)
+	}
+
+	// 一天后两个词都到期。
+	*now = now.AddDate(0, 0, 1)
+
+	st, err := s.Stats(ctx, "u1", cn, deck.Has)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Learned != 1 || st.Due != 1 || st.Wrong != 1 {
+		t.Fatalf("应忽略词库里已不存在的词，实际 stats = %+v", st)
+	}
+
+	due, total, err := s.Due(ctx, "u1", cn, 1, deck.Has)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(due) != 1 || due[0] != valid {
+		t.Fatalf("Due 应跳过已移除词且不占 limit，实际 due=%v total=%d", due, total)
+	}
+
+	// 复习完有效词后，首页待复习和复习列表都应归零。
+	if err := s.Record(ctx, "u1", Answer{Word: valid, Kind: "review", Mode: "look", Rating: 3}, cn, 3); err != nil {
+		t.Fatal(err)
+	}
+	st, err = s.Stats(ctx, "u1", cn, deck.Has)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Due != 0 {
+		t.Fatalf("有效词复习完后待复习应为 0，实际 %d", st.Due)
+	}
+	due, total, err = s.Due(ctx, "u1", cn, 200, deck.Has)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 0 || len(due) != 0 {
+		t.Fatalf("有效词复习完后复习列表应为空，实际 due=%v total=%d", due, total)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,7 +16,9 @@ func deckRevision(data []byte) string {
 
 // registerExt 注册仅供平台内网其他模块调用的只读词库接口（网关排除 /api/vocab/ext/）。
 func registerExt(mux *http.ServeMux, deck *Deck) {
-	rev := deckRevision(coreDeck)
+	// 版本对应外部实际读到的词条，包括内容审核和原位替换。
+	data, _ := json.Marshal(deck.Words)
+	rev := deckRevision(data)
 	mux.HandleFunc("GET /api/vocab/ext/v1/deck", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":    deck.ID,

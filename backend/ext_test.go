@@ -12,6 +12,14 @@ func TestExtDeckAndWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dict, err := LoadDict(dictData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _, err := loadLearning(deck, dict)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	registerExt(mux, deck)
 
@@ -30,7 +38,11 @@ func TestExtDeckAndWords(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
 		t.Fatal(err)
 	}
-	if info.Total != len(deck.Words) || len(info.Rev) != 12 {
+	payload, err := json.Marshal(deck.Words)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Total != len(deck.Words) || info.Rev != deckRevision(payload) {
 		t.Fatalf("unexpected deck info: %+v", info)
 	}
 
@@ -66,5 +78,17 @@ func TestExtDeckAndWords(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].W != w1 || list[1].W != w0 {
 		t.Fatalf("unexpected words lookup: %+v", list)
+	}
+
+	if !all.Has("chore") || deck.Has("chore") {
+		t.Fatal("测试词 chore 应只存在于扩展词库")
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/vocab/ext/v1/words?words=army,chore", nil))
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].W != "army" || len(list[0].Ex) != 5 {
+		t.Fatalf("内网接口应返回审核后的核心词卡：%+v", list)
 	}
 }

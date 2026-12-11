@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, durationText, errorText, modeNames, modes, type Mode, type Plan, type Settings, type WithWords, type Word } from "../api";
 import ModePicker from "../components/ModePicker";
 import Player from "../components/Player";
@@ -6,6 +6,7 @@ import Quiz from "../components/Quiz";
 import { useStudyTimer } from "../components/useStudyTimer";
 import { root } from "../components/Nav";
 import WordList from "../components/WordList";
+import { remapPage } from "../components/WordCard";
 import styles from "./pages.module.css";
 
 // 上次计划测试选的题型记在这台设备上，下次默认选上。
@@ -36,6 +37,8 @@ export default function Study() {
   const [order, setOrder] = useState<Word[]>([]); // 测试时打乱顺序，开始测试时定下来
   const [start, setStart] = useState(0);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const pendingPosition = useRef(Promise.resolve());
   useStudyTimer(plan?.item.id, phase === "learn");
 
   useEffect(() => {
@@ -47,11 +50,25 @@ export default function Study() {
           return;
         }
         setSettings(home.settings);
-        const p = await api.plan(home.plan.id);
+        let p = await api.plan(home.plan.id);
+        const examples = p.item.finishedAt ? p.item.examples : home.settings.examples;
+        const start = remapPage(p.words, p.item.pos, p.item.examples, examples);
+        if (p.item.learnedAt) {
+          setPhase("pick");
+          // 即使停在第一张卡，“再学一遍”也已经开始。
+          if (p.words.length && new URLSearchParams(location.search).has("again")) {
+            try {
+              await api.savePlanPos(p.item.id, start, false, examples);
+              p = { ...p, item: { ...p.item, relearning: true } };
+              setPhase("learn");
+            } catch (err) {
+              setError(errorText(err));
+            }
+          }
+        }
+        setStart(start);
+        p = { ...p, item: { ...p.item, examples } };
         setPlan(p);
-        setStart(p.item.pos);
-        // 首页点“再学一遍”带 ?again，从上次保存的位置继续。
-        if (p.item.learnedAt && !new URLSearchParams(location.search).has("again")) setPhase("pick");
       })
       .catch((err) => setError(errorText(err)));
   }, []);
@@ -65,6 +82,32 @@ export default function Study() {
   }
   const { item, words } = plan;
 
+  function savePosition(pos: number, learned = false) {
+    const saved = pendingPosition.current.then(() => api.savePlanPos(item.id, pos, learned, item.examples));
+    pendingPosition.current = saved.catch(() => {});
+    return saved;
+  }
+
+  if (!words.length && !item.finishedAt) {
+    return (
+      <main className="content">
+        <section className="card stack">
+          <h1>这批词已下架</h1>
+          <p>历史作答会保留。结束本批计划后，可以继续学习新词。</p>
+          <button onClick={async () => {
+            try {
+              await api.finishPlan(item.id);
+              location.href = root;
+            } catch (err) {
+              setError(errorText(err));
+            }
+          }}>结束本批计划</button>
+          {error && <p className="error" role="alert">{error}</p>}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <>
       <main className={phase === "learn" ? "content stack fill" : "content stack"}>
@@ -76,14 +119,22 @@ export default function Study() {
             start={start}
             onPos={(pos) => {
               setStart(pos);
-              api.savePlanPos(item.id, pos).catch(() => {});
+              savePosition(pos).catch((err) => setError(errorText(err)));
             }}
             doneLabel="学完了，去测试"
-            onExit={() => (location.href = root)}
-            onDone={() => {
-              setStart(0);
-              api.savePlanPos(item.id, 0, true).catch(() => {});
-              setPhase("pick");
+            onExit={async () => {
+              await pendingPosition.current;
+              location.href = root;
+            }}
+            onDone={async () => {
+              try {
+                await savePosition(0, true);
+                setStart(0);
+                setPlan({ ...plan, item: { ...item, relearning: false } });
+                setPhase("pick");
+              } catch (err) {
+                setError(errorText(err));
+              }
             }}
           />
         )}
@@ -112,11 +163,21 @@ export default function Study() {
             <div className={styles.buttonRow}>
               <button
                 className="secondary"
-                onClick={() => {
-                  setPhase("learn");
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    await savePosition(start);
+                    setPlan({ ...plan, item: { ...item, relearning: true } });
+                    setPhase("learn");
+                  } catch (err) {
+                    setError(errorText(err));
+                  } finally {
+                    setSaving(false);
+                  }
                 }}
               >
-                再学一遍
+                {item.relearning ? "继续学习" : "再学一遍"}
               </button>
               <a className={`${styles.button} secondary`} href={root}>
                 回学习主页

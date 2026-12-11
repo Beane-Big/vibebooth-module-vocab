@@ -1,0 +1,72 @@
+{
+  "army": {
+    "zh": ["n. 一大群人或事物（比喻）"],
+    "examples": [
+      { "en": "An army of volunteers sorted books for the library.", "zh": "一大群志愿者为图书馆整理书籍。" },
+      { "en": "An army of tiny ants carried crumbs across the patio.", "zh": "一大群小蚂蚁搬着面包屑穿过露台。" },
+      { "en": "The bakery needed an army of bakers to fill the holiday orders.", "zh": "这家面包店需要一大群面包师才能完成节日订单。" },
+      { "en": "An army of fans lined up outside the concert hall.", "zh": "一大群歌迷在音乐厅外排队。" },
+      { "en": "An army of garden gnomes stood beside the path.", "zh": "小路旁摆着一大群花园小矮人摆件。" }
+    ]
+  },
+  "assault": {
+    "zh": ["n. 对感官的强烈冲击（比喻）"],
+    "examples": [
+      { "en": "The perfume counter was an assault on my sense of smell.", "zh": "香水柜台扑面而来的混合香气让我有些受不了。" },
+      { "en": "The flashing neon signs were an assault on the eyes.", "zh": "闪烁的霓虹灯招牌看得人眼花缭乱。" },
+      { "en": "The clang of pots and pans was an assault on the ears.", "zh": "锅碗瓢盆叮当作响，听得人耳朵难受。" },
+      { "en": "That extra-sour candy was an assault on my taste buds.", "zh": "那颗特别酸的糖让我的味蕾有些招架不住。" },
+      { "en": "The flower market was an assault on the senses, full of bright colors and strong scents.", "zh": "花市色彩斑斓、花香浓郁，给人强烈的感官冲击。" }
+    ]
+  },
+  "armed": {
+    "zh": ["a. 做好了准备的（比喻）"],
+    "examples": [
+      { "en": "Armed with a map, we set off to explore the town.", "zh": "我们带上地图，出发去探索这座小镇。" },
+      { "en": "She arrived at the quiz armed with thorough notes.", "zh": "她准备了详细的笔记来参加小测验。" },
+      { "en": "The decorators arrived armed with brushes and paint.", "zh": "装修工带着刷子和油漆来了。" },
+      { "en": "He went to the market armed with a shopping list.", "zh": "他拿着购物清单去了市场。" },
+      { "en": "Armed with a few useful phrases, I ordered lunch in Italian.", "zh": "掌握了几句实用表达后，我用意大利语点了午餐。" }
+    ]
+  },
+  "elite": {
+    "zh": ["n. 在某领域最出色的一群人", "a. 一流的、顶尖的"],
+    "examples": [
+      { "en": "She trained with an elite group of swimmers.", "zh": "她和一群顶尖游泳运动员一起训练。" },
+      { "en": "An elite team of engineers designed the telescope.", "zh": "一支顶尖的工程师团队设计了这台望远镜。" },
+      { "en": "The workshop attracts elite chefs from around the world.", "zh": "这个研习班吸引了来自世界各地的一流厨师。" },
+      { "en": "The pianist joined the elite of the classical music world.", "zh": "这位钢琴家跻身古典音乐界的顶尖之列。" },
+      { "en": "The museum invited several elite designers to exhibit their work.", "zh": "博物馆邀请了几位顶尖设计师展出作品。" }
+    ]
+  },
+  "gang": {
+    "zh": ["n. 一群朋友或伙伴（非正式）"],
+    "examples": [
+      { "en": "The whole gang came to my birthday party.", "zh": "我的那群朋友都来参加生日聚会了。" },
+      { "en": "A gang of kids raced kites across the meadow.", "zh": "一群孩子在草地上跑着放风筝。" },
+      { "en": "A gang of cyclists stopped at the cafe for breakfast.", "zh": "一群骑行伙伴在咖啡馆停下来吃早饭。" },
+      { "en": "Our gang meets at the library every Friday.", "zh": "我们这帮朋友每周五都在图书馆碰面。" },
+      { "en": "The gang shared a big bowl of popcorn after the movie.", "zh": "电影结束后，这帮朋友分吃了一大碗爆米花。" }
+    ]
+  },
+  "troop": {
+    "zh": ["n. 一群、一队", "v. 成群结队地走"],
+    "examples": [
+      { "en": "A troop of monkeys crossed the path ahead of us.", "zh": "一群猴子从我们前方穿过小路。" },
+      { "en": "A troop of scouts hiked along the forest trail.", "zh": "一队童子军沿着林间小路徒步。" },
+      { "en": "We watched the children troop into the classroom.", "zh": "我们看着孩子们成群结队地走进教室。" },
+      { "en": "A troop of dancers gathered backstage before the show.", "zh": "演出前，一队舞者聚在后台。" },
+      { "en": "The visitors usually troop out to the garden after lunch.", "zh": "参观者通常在午饭后成群走到花园里。" }
+    ]
+  },
+  "violence": {
+    "zh": ["n. 自然现象或反应的猛烈程度"],
+    "examples": [
+      { "en": "The violence of the hail surprised the gardeners.", "zh": "冰雹来势之猛让园丁们吃了一惊。" },
+      { "en": "We heard the rain hit the roof with sudden violence.", "zh": "我们听到雨点突然猛烈地敲打着屋顶。" },
+      { "en": "Even from the lookout, you could see the violence of the waves.", "zh": "即使站在观景台上，也能看出海浪有多猛烈。" },
+      { "en": "The violence of the chemical reaction surprised the students.", "zh": "化学反应的剧烈程度让学生们很惊讶。" },
+      { "en": "The fabric fluttered with surprising violence in the wind.", "zh": "布料在风中摆动得出奇猛烈。" }
+    ]
+  }
+}

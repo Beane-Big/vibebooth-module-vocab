@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -32,17 +33,28 @@ func main() {
 		slog.Error("加载词典失败", "err", err)
 		os.Exit(1)
 	}
+	all, decks, err := loadLearning(deck, dict)
+	if err != nil {
+		slog.Error("加载学习词库失败", "err", err)
+		os.Exit(1)
+	}
 	dataDir := env("DATA_DIR", "/data")
 	store, err := OpenStore(filepath.Join(dataDir, "vocab.db"))
 	if err != nil {
 		slog.Error("打开数据库失败", "err", err)
 		os.Exit(1)
 	}
+	if err := store.migrateExamplePositions(context.Background(), all); err != nil {
+		slog.Error("迁移学习续读位置失败", "err", err)
+		os.Exit(1)
+	}
 	verifier := auth.NewVerifier(env("JWKS_URL", "http://core:8080/api/platform/.well-known/jwks.json"), moduleID)
 
 	api := http.NewServeMux()
-	newHandlers(deck, dict, store).register(api)
-	speech := newSpeaker(env("TTS_URL", "http://tts-backend:8000"), deck, dict)
+	h := newHandlers(all, dict, store)
+	h.decks = decks
+	h.register(api)
+	speech := newSpeaker(env("TTS_URL", "http://tts-backend:8000"), all, dict)
 	speech.register(api)
 	for _, add := range routes {
 		add(api)
@@ -73,16 +85,18 @@ func main() {
 
 type handlers struct {
 	deck  *Deck
+	decks map[string]*Deck
 	dict  Dict
 	store *Store
 }
 
 func newHandlers(deck *Deck, dict Dict, store *Store) *handlers {
-	return &handlers{deck: deck, dict: dict, store: store}
+	return &handlers{deck: deck, decks: map[string]*Deck{"core": deck}, dict: dict, store: store}
 }
 
 // 所有对内接口。每个人只能读写自己的数据：用户 id 一律取令牌里的 sub，不从请求里读。
 func (h *handlers) register(api *http.ServeMux) {
+	h.registerLearning(api)
 	api.HandleFunc("GET /api/vocab/me", func(w http.ResponseWriter, r *http.Request) {
 		user := auth.UserFrom(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{"name": user.Name, "menus": user.Menus, "perms": user.Perms, "all": user.All})
@@ -95,33 +109,53 @@ func (h *handlers) register(api *http.ServeMux) {
 		if fail(w, err) {
 			return
 		}
-		learned, err := h.store.LearnedSet(r.Context(), user)
+		byDeck, err := h.store.LearnedByDeck(r.Context(), user)
 		if fail(w, err) {
 			return
 		}
-		next, nextWord := NextPos(h.deck.Ordered(st.Order, user), learned)
-		plan, err := h.store.CurrentPlan(r.Context(), user)
+		deck := h.learningDeck(st)
+		learned := byDeck[deck.ID]
+		next, nextWord := NextPos(deck.Ordered(st.Order, user), learned)
+		deckLearned := 0
+		for _, word := range deck.Words {
+			if learned[word.W] {
+				deckLearned++
+			}
+		}
+		plan, err := h.store.CurrentPlan(r.Context(), user, deck.ID)
 		if fail(w, err) {
 			return
 		}
-		stats, err := h.store.Stats(r.Context(), user, tz(r))
+		stats, err := h.store.Stats(r.Context(), user, tz(r), h.deck.Has)
 		if fail(w, err) {
 			return
 		}
-		// 上一个做完的计划和它答错过几个词：没有进行中的计划时，首页给“错题学习”入口用。
-		var last map[string]any
-		if done, err := h.store.Plans(r.Context(), user); fail(w, err) {
-			return
-		} else if len(done) > 0 {
-			missed, err := h.store.PlanMissed(r.Context(), user, done[0].ID)
+		showGuide := false
+		if !st.Guided {
+			hasHistory, err := h.store.hasLearningHistory(r.Context(), user)
 			if fail(w, err) {
 				return
 			}
-			last = map[string]any{"id": done[0].ID, "missed": len(missed)}
+			showGuide = !hasHistory
+		}
+		// 上一个做完的计划和它答错过几个词：没有进行中的计划时，首页给“错题学习”入口用。
+		var last map[string]any
+		if done, err := h.store.LastDeckPlan(r.Context(), user, deck.ID); fail(w, err) {
+			return
+		} else if done != nil {
+			missed, err := h.store.PlanMissed(r.Context(), user, done.ID)
+			if fail(w, err) {
+				return
+			}
+			last = map[string]any{"id": done.ID, "missed": len(h.known(missed))}
+		}
+		if plan != nil {
+			plan.Words = h.known(plan.Words)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"settings": st, "deck": map[string]any{"name": h.deck.Name, "total": len(h.deck.Words)},
-			"nextN": next, "nextWord": wordOf(nextWord), "plan": plan, "lastPlan": last, "stats": stats,
+			"settings": st, "deck": map[string]any{"id": deck.ID, "name": deck.Name, "total": len(deck.Words), "learned": deckLearned},
+			"showGuide": showGuide,
+			"nextN":     next, "nextWord": wordOf(nextWord), "plan": plan, "lastPlan": last, "stats": stats,
 		})
 	})
 
@@ -137,7 +171,7 @@ func (h *handlers) register(api *http.ServeMux) {
 		if !decode(w, r, &in) {
 			return
 		}
-		st, err := h.store.SaveSettings(r.Context(), userID(r), in)
+		st, err := h.saveStudySettings(r.Context(), userID(r), in)
 		if fail(w, err) {
 			return
 		}
@@ -163,7 +197,10 @@ func (h *handlers) register(api *http.ServeMux) {
 	api.HandleFunc("GET /api/vocab/words", func(w http.ResponseWriter, r *http.Request) {
 		from, _ := strconv.Atoi(r.URL.Query().Get("from"))
 		count, _ := strconv.Atoi(r.URL.Query().Get("count"))
-		writeJSON(w, http.StatusOK, h.deck.Range(from, max(1, min(100, count))))
+		st, err := h.store.Settings(r.Context(), userID(r))
+		if !fail(w, err) {
+			writeJSON(w, http.StatusOK, h.learningDeck(st).Range(from, max(1, min(100, count))))
+		}
 	})
 
 	// 选择题的干扰项：每个词各给三个意思类、三个拼写类的，前端出题时用。
@@ -201,9 +238,10 @@ func (h *handlers) register(api *http.ServeMux) {
 		// 不填的项按个人设置：学几个词、每个词几条例句，以及从学习顺序的第几个词开始（设置里没指定时从第一个没学过的词开始）。
 		// 学过的词跳过，所以换了学习顺序也能接着学。
 		var in struct {
-			From     int `json:"from"`
-			Count    int `json:"count"`
-			Examples int `json:"examples"`
+			From        int  `json:"from"`
+			Count       int  `json:"count"`
+			Examples    int  `json:"examples"`
+			KeepCurrent bool `json:"keepCurrent"`
 		}
 		if !decode(w, r, &in) {
 			return
@@ -231,19 +269,24 @@ func (h *handlers) register(api *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
 			return
 		}
-		learned, err := h.store.LearnedSet(r.Context(), user)
+		byDeck, err := h.store.LearnedByDeck(r.Context(), user)
 		if fail(w, err) {
 			return
 		}
-		plan, err := h.store.CreatePlan(r.Context(), user, Pick(h.deck.Ordered(st.Order, user), in.From, in.Count, learned), in.Examples)
+		deck := h.learningDeck(st)
+		learned := byDeck[deck.ID]
+		ordered := deck.Ordered(st.Order, user)
+		if in.From <= 0 {
+			in.From, _ = NextPos(ordered, learned)
+		}
+		plan, created, err := h.store.createDeckPlan(r.Context(), user, Pick(ordered, in.From, in.Count, learned), in.Examples, deck.ID, in.KeepCurrent)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		// “从第几个词开始”只管下一个计划，用过就回到接着学。
-		if usedStart {
-			st.StartN = 0
-			if _, err := h.store.SaveSettings(r.Context(), user, st); fail(w, err) {
+		if usedStart && created {
+			if fail(w, h.store.UseDeckStart(r.Context(), user, deck.ID, st.StartN)) {
 				return
 			}
 		}
@@ -253,6 +296,9 @@ func (h *handlers) register(api *http.ServeMux) {
 		list, err := h.store.Plans(r.Context(), userID(r))
 		if fail(w, err) {
 			return
+		}
+		for _, plan := range list {
+			plan.Words = h.known(plan.Words)
 		}
 		writeJSON(w, http.StatusOK, list)
 	})
@@ -271,14 +317,19 @@ func (h *handlers) register(api *http.ServeMux) {
 	})
 	api.HandleFunc("PUT /api/vocab/plans/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Pos     int  `json:"pos"`
-			Learned bool `json:"learned"`
+			Pos      int  `json:"pos"`
+			Learned  bool `json:"learned"`
+			Examples int  `json:"examples"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
 		id, _ := strconv.Atoi(r.PathValue("id"))
-		if fail(w, h.store.SavePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned)) {
+		if in.Examples != 0 && (in.Examples < 2 || in.Examples > 5) {
+			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
+			return
+		}
+		if fail(w, h.store.savePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned, in.Examples)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -350,7 +401,7 @@ func (h *handlers) register(api *http.ServeMux) {
 
 	// ---- 每日复习
 	api.HandleFunc("GET /api/vocab/review", func(w http.ResponseWriter, r *http.Request) {
-		words, total, err := h.store.Due(r.Context(), userID(r), tz(r), 200)
+		words, total, err := h.store.Due(r.Context(), userID(r), tz(r), 200, h.deck.Has)
 		if fail(w, err) {
 			return
 		}
@@ -408,9 +459,14 @@ func (h *handlers) register(api *http.ServeMux) {
 		case "all", "range":
 			candidates, err = h.store.Learned(r.Context(), user, time.Time{})
 			if in.Scope == "range" {
+				st, settingsErr := h.store.Settings(r.Context(), user)
+				if fail(w, settingsErr) {
+					return
+				}
+				deck := h.learningDeck(st)
 				kept := candidates[:0]
 				for _, w := range candidates {
-					if d := h.deck.Get(w); d != nil && d.N >= in.From && d.N <= in.To {
+					if d := deck.Get(w); d != nil && d.N >= in.From && d.N <= in.To {
 						kept = append(kept, w)
 					}
 				}
@@ -496,6 +552,32 @@ func (h *handlers) register(api *http.ServeMux) {
 
 // withWords 把计划或检测连同词条一起返回，前端不用再查；missed 是答错的词。
 func (h *handlers) withWords(v any, words, missed []string) map[string]any {
+	switch item := v.(type) {
+	case *Plan:
+		p := *item
+		p.Words = h.known(words)
+		v = &p
+		if d := h.decks[p.DeckID]; d != nil {
+			lookup := func(keys []string) []*Word {
+				out := make([]*Word, 0, len(keys))
+				for _, key := range keys {
+					word := d.Get(key)
+					if word == nil {
+						word = h.deck.Get(key)
+					}
+					if word != nil {
+						out = append(out, word)
+					}
+				}
+				return out
+			}
+			return map[string]any{"item": v, "words": lookup(words), "missed": lookup(missed)}
+		}
+	case *Test:
+		test := *item
+		test.Words = h.known(words)
+		v = &test
+	}
 	return map[string]any{"item": v, "words": h.deck.Lookup(words), "missed": h.deck.Lookup(missed)}
 }
 
