@@ -1,0 +1,22 @@
+{
+  "army": {
+    "zh": ["n. 一大群人或事物（比喻）"],
+    "examples": [
+      { "en": "An army of volunteers sorted books for the library.", "zh": "一大群志愿者为图书馆整理书籍。" },
+      { "en": "An army of tiny ants carried crumbs across the patio.", "zh": "一大群小蚂蚁搬着面包屑穿过露台。" },
+      { "en": "The bakery needed an army of bakers to fill the holiday orders.", "zh": "这家面包店需要一大群面包师才能完成节日订单。" },
+      { "en": "An army of fans lined up outside the concert hall.", "zh": "一大群歌迷在音乐厅外排队。" },
+      { "en": "An army of garden gnomes stood beside the path.", "zh": "小路旁摆着一大群花园小矮人摆件。" }
+    ]
+  },
+  "assault": {
+    "zh": ["n. 对感官的强烈冲击（比喻）"],
+    "examples": [
+      { "en": "The perfume counter was an assault on my sense of smell.", "zh": "香水柜台扑面而来的混合香气让我有些受不了。" },
+      { "en": "The flashing neon signs were an assault on the eyes.", "zh": "闪烁的霓虹灯招牌看得人眼花缭乱。" },
+      { "en": "The clang of pots and pans was an assault on the ears.", "zh": "锅碗瓢盆叮当作响，听得人耳朵难受。" },
+      { "en": "That extra-sour candy was an assault on my taste buds.", "zh": "那颗特别酸的糖让我的味蕾有些招架不住。" },
+      { "en": "The flower market was an assault on the senses, full of bright colors and strong scents.", "zh": "花市色彩斑斓、花香浓郁，给人强烈的感官冲击。" }
+    ]
+  }
+}

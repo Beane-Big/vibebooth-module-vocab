@@ -394,7 +394,7 @@ func (v *videoExporter) start(w http.ResponseWriter, r *http.Request) {
 				if job.ID == in.RetryID {
 					words = job.Words
 					// 失败或终止的任务从未成片；重做时按当前词库刷新词条与例句，避免升级修复词库后仍复用坏掉的旧快照。
-					if job.State == "failed" || job.State == "canceled" {
+					if v.deck.moderated || job.State == "failed" || job.State == "canceled" {
 						words = v.refreshWords(job)
 					}
 					// 重生成使用当前上传的素材，已成片/过期任务的词表和名称仍复用历史快照。
@@ -525,6 +525,9 @@ func (v *videoExporter) refreshWords(job *videoJob) []*Word {
 		}
 	}
 	if len(job.Words) == 0 {
+		return nil
+	}
+	if v.deck.moderated {
 		return nil
 	}
 	out := make([]*Word, len(job.Words))

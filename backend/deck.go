@@ -39,13 +39,14 @@ type Word struct {
 }
 
 type Deck struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Words []Word `json:"words"`
-	byW   map[string]*Word
-	byF   []*Word              // 按词频排
-	meta  map[string]*wordMeta // 出选择题用：词性、释义词条、词形，见 choices.go
-	byPos map[string][]*Word   // 同词性的词，按词频排
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Words     []Word `json:"words"`
+	byW       map[string]*Word
+	byF       []*Word              // 按词频排
+	meta      map[string]*wordMeta // 出选择题用：词性、释义词条、词形，见 choices.go
+	byPos     map[string][]*Word   // 同词性的词，按词频排
+	moderated bool
 }
 
 func LoadDeck(data []byte) (*Deck, error) {
@@ -53,6 +54,11 @@ func LoadDeck(data []byte) (*Deck, error) {
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, fmt.Errorf("解析词库失败: %w", err)
 	}
+	d.index()
+	return &d, nil
+}
+
+func (d *Deck) index() {
 	d.byW = make(map[string]*Word, len(d.Words))
 	d.byF = make([]*Word, len(d.Words))
 	for i := range d.Words {
@@ -61,7 +67,6 @@ func LoadDeck(data []byte) (*Deck, error) {
 	}
 	sort.Slice(d.byF, func(i, j int) bool { return d.byF[i].F < d.byF[j].F })
 	d.prepareChoices()
-	return &d, nil
 }
 
 // Get 按单词取词条；词库更新后删掉的词返回 nil。
@@ -111,6 +116,9 @@ func (d *Deck) Ordered(order, user string) []*Word {
 	out := make([]*Word, len(d.Words))
 	for i := range d.Words {
 		out[i] = &d.Words[i]
+	}
+	if d.ID == "core" {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].W < out[j].W })
 	}
 	return out
 }

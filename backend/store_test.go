@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -25,6 +26,70 @@ func newTestStore(t *testing.T) (*Store, *Deck, *time.Time) {
 }
 
 const cn = -480
+
+func TestDeckLearningBackfillUsesPlanDeck(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := s.createDeckPlan(ctx, "u1", []*Word{{W: "apple", N: 1}}, 2, "primary", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO answers (user_id, word, kind, ref_id, mode, ok, at)
+		VALUES ('u1', 'apple', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP),
+		       ('u2', 'apple', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP),
+		       ('u1', 'book', 'plan', ?, 'look', 1, CURRENT_TIMESTAMP)`, plan.ID, plan.ID, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	got, err := s.LearnedByDeck(ctx, "u1")
+	want := map[string]map[string]bool{"primary": {"apple": true}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("只应回填原计划所属词库和词头：%v %v", got, err)
+	}
+	other, err := s.LearnedByDeck(ctx, "u2")
+	if err != nil || len(other) != 0 {
+		t.Fatalf("不能把另一账号的作答归入这份计划：%v %v", other, err)
+	}
+}
+
+func TestRelearningPersistsOnFirstCard(t *testing.T) {
+	ctx := context.Background()
+	store, deck, _ := newTestStore(t)
+	plan, err := store.CreatePlan(ctx, "user", deck.Range(1, 3), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		pos                 int
+		learned, relearning bool
+	}{
+		{1, false, false},
+		{0, true, false},
+		{0, false, true},
+		{2, false, true},
+		{0, false, true},
+		{0, true, false},
+	} {
+		if err := store.SavePlanPos(ctx, "user", plan.ID, step.pos, step.learned); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.Plan(ctx, "user", plan.ID)
+		if err != nil || got.Pos != step.pos || got.Relearning != step.relearning || got.OriginalWordCount != 3 {
+			t.Fatalf("step %+v: %+v, %v", step, got, err)
+		}
+	}
+}
 
 func TestPlanFlow(t *testing.T) {
 	ctx := context.Background()
@@ -49,7 +114,7 @@ func TestPlanFlow(t *testing.T) {
 	if done.Correct != 2 || done.Total != 3 {
 		t.Fatalf("score = %d/%d", done.Correct, done.Total)
 	}
-	if cur, _ := s.CurrentPlan(ctx, "u1"); cur != nil {
+	if cur, _ := s.CurrentPlan(ctx, "u1", "core"); cur != nil {
 		t.Fatal("测试做完后不该还有当前计划")
 	}
 	wrongs, _ := s.Wrongs(ctx, "u1", false)
@@ -328,6 +393,7 @@ func TestReset(t *testing.T) {
 	s, deck, _ := newTestStore(t)
 	st := defaultSettings()
 	st.PlanWords = 7
+	st.Guided = true
 	for _, u := range []string{"u1", "u2"} {
 		if _, err := s.SaveSettings(ctx, u, st); err != nil {
 			t.Fatal(err)
@@ -347,7 +413,7 @@ func TestReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := func(u string) (n int) {
-		for _, table := range []string{"plans", "cards", "answers", "wrongs", "tests"} {
+		for _, table := range []string{"plans", "deck_learned", "cards", "answers", "wrongs", "tests"} {
 			var c int
 			s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE user_id = ?`, u).Scan(&c)
 			n += c
@@ -360,16 +426,16 @@ func TestReset(t *testing.T) {
 	if count("u2") == 0 {
 		t.Fatal("别人的进度不该被清掉")
 	}
-	if got, _ := s.Settings(ctx, "u1"); got.PlanWords != 7 {
-		t.Fatal("清空进度不该动设置")
+	if got, err := s.Settings(ctx, "u1"); err != nil || got.PlanWords != 7 || got.Guided {
+		t.Fatalf("清空进度后应保留学习词数并重新开启指引：%+v %v", got, err)
 	}
-	if got, _ := s.ResetSettings(ctx, "u1"); got != defaultSettings() {
+	if got, _ := s.ResetSettings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后应是默认设置")
 	}
-	if got, _ := s.Settings(ctx, "u1"); got != defaultSettings() {
+	if got, _ := s.Settings(ctx, "u1"); !reflect.DeepEqual(got, defaultSettings()) {
 		t.Fatal("还原后再读应是默认设置")
 	}
-	if got, _ := s.Settings(ctx, "u2"); got.PlanWords != 7 {
+	if got, _ := s.Settings(ctx, "u2"); got.PlanWords != 7 || !got.Guided {
 		t.Fatal("别人的设置不该被还原")
 	}
 }
