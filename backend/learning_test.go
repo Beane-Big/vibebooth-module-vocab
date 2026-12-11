@@ -50,6 +50,24 @@ func TestSwitchLearningDeckPreservesExistingPlan(t *testing.T) {
 	if core.Has("war") || all.Has("war") {
 		t.Fatal("审核后的词库仍包含应排除的词")
 	}
+	for _, key := range []string{"army", "assault"} {
+		word := core.Get(key)
+		if word == nil || len(word.Ex) != 5 || !all.Has(key) {
+			t.Fatalf("恢复的核心词 %q 缺少五条例句", key)
+		}
+	}
+	// 原来用过的替换词仍能从共享词条读取，历史计划不丢词。
+	history := []string{"i", "army", "american", "assault"}
+	lookup := (&handlers{deck: all, decks: decks}).withWords(&Plan{DeckID: "core"}, history, nil)
+	if words := lookup["words"].([]*Word); len(words) != len(history) {
+		t.Fatalf("历史计划解析了 %d/%d 个词", len(words), len(history))
+	} else {
+		for i, word := range words {
+			if word.W != history[i] {
+				t.Fatalf("历史计划第 %d 个词是 %q，预期 %q", i+1, word.W, history[i])
+			}
+		}
+	}
 	for _, w := range decks["primary"].Words {
 		if !decks["compulsory"].Has(w.W) {
 			t.Fatalf("义务教育词库缺少小学词 %q", w.W)

@@ -31,6 +31,7 @@ const audit = process.argv.includes("--audit-learning");
 const requireExamples = process.argv.includes("--require-two-examples");
 const examplePoolOut = join(root, "backend", "deck", "learning-examples.json");
 const exampleEditsFile = join(root, "deck", "learning-example-additions.json");
+const curatedCoreFile = join(root, "deck", "learning-core-curated.json");
 const fillExamples = process.argv.includes("--fill-learning-examples");
 const collectExamples = process.argv.includes("--collect-learning-candidates");
 const wikiCandidates = process.argv.includes("--wiki-english");
@@ -310,6 +311,21 @@ function unsuitableLearning(text) {
     .some((patterns) => patterns.some((pattern) => pattern.test(text)));
 }
 
+function readCuratedCore() {
+  const curated = JSON.parse(readFileSync(curatedCoreFile, "utf8"));
+  for (const [key, { zh, examples }] of Object.entries(curated)) {
+    if (!/^[a-z]+$/.test(key)) throw new Error(`人工恢复的词头格式错误：${key}`);
+    const headword = new RegExp(`\\b${key}\\b`, "gi");
+    if (!zh.length || zh.some(unsuitableLearning) || examples.length !== PER_WORD ||
+        new Set(examples.map((e) => e.en.trim().toLowerCase())).size !== PER_WORD ||
+        examples.some((e) => !e.en || !e.zh || e.en.replace(headword, "") === e.en ||
+          unsuitableLearning(e.en.replace(headword, "") + " " + e.zh))) {
+      throw new Error(`人工恢复词条的释义或例句未通过检查：${key}`);
+    }
+  }
+  return curated;
+}
+
 function safeSenses(senses) {
   return senses.flatMap((sense) => {
     const match = /^(\S+\. )(.+)$/.exec(sense);
@@ -561,10 +577,19 @@ async function main() {
         word.ex.push(example);
       }
     }
-    const flagged = published.filter((w) => unsuitableLearning(w.w) ||
-      w.zh.some(unsuitableLearning) || w.ex.some((e) => unsuitableLearning(e.en + " " + e.zh)));
+    const curated = readCuratedCore();
+    const flagged = published.filter((w) => {
+      if (Object.hasOwn(curated, w.w)) {
+        const expected = curated[w.w];
+        return JSON.stringify(w.zh) !== JSON.stringify(expected.zh) || w.ex.length !== PER_WORD ||
+          w.ex.some((e, i) => e.en !== expected.examples[i].en || e.zh !== expected.examples[i].zh);
+      }
+      return unsuitableLearning(w.w) || w.zh.some(unsuitableLearning) ||
+        w.ex.some((e) => unsuitableLearning(e.en + " " + e.zh));
+    });
     const flaggedDict = Object.entries(data.dict).filter(([word, [, , zh]]) =>
-      unsuitableLearning(word) || zh.some(unsuitableLearning));
+      Object.hasOwn(curated, word) ? JSON.stringify(zh) !== JSON.stringify(curated[word].zh) :
+        unsuitableLearning(word) || zh.some(unsuitableLearning));
     if (flagged.length || flaggedDict.length) {
       throw new Error(`内容筛查未通过：${flagged.map((w) => w.w).join(", ")}；查词记录：${flaggedDict.map(([w]) => w).join(", ")}`);
     }
@@ -713,7 +738,11 @@ async function main() {
   deck.forEach((x, i) => (x.n = i + 1));
   // 4. 小词典：例句里出现的词（和它们的原形）查 ECDICT，点例句里的词时显示。
   const want = new Set(deck.flatMap((x) => x.ex.flatMap((e) => [...tokens(e.en)])));
+  const curated = learning ? readCuratedCore() : {};
   if (learning) {
+    for (const { examples } of Object.values(curated)) {
+      for (const e of examples) for (const token of tokens(e.en)) want.add(token);
+    }
     for (const w of core.words) for (const e of w.ex) {
       if (!unsuitableLearning(e.en + " " + e.zh)) for (const token of tokens(e.en)) want.add(token);
     }
@@ -776,6 +805,22 @@ async function main() {
       for (const w of memberships[id]) memberKeys.add(w);
     }
     const compactDict = Object.fromEntries(Object.entries(dict).filter(([w]) => !unsuitableLearning(w)));
+    // 先按常规分配替换词，再原位恢复指定词条，避免其他编号跟着改变。
+    const originalCoreWords = new Map(core.words.map((word) => [word.w, word]));
+    for (const [key, { zh, examples }] of Object.entries(curated)) {
+      const original = originalCoreWords.get(key);
+      const replacement = patches[key];
+      if (!original) throw new Error(`核心词库缺少待恢复词条：${key}`);
+      if (replacement && replacement.w !== key) {
+        replaced.delete(replacement.w);
+        memberKeys.add(replacement.w);
+      }
+      const ex = examples.map(({ en, zh }) => ({
+        en, zh, src: "extra", us: sentencePhonetic(us, en), uk: sentencePhonetic(uk, en),
+      }));
+      patches[key] = { ...original, zh, forms: [key], ex };
+      compactDict[key] = [original.us, original.uk, zh];
+    }
     writeFileSync(join(root, "backend", "deck", "learning.json"), JSON.stringify({
       memberships, patches, words: deck.filter((w) => memberKeys.has(w.w) && !replaced.has(w.w)
         && !coreWords.has(w.w)), dict: compactDict,

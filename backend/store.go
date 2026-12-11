@@ -110,6 +110,7 @@ var migrations = []string{
 	// 学这个计划一共花了几秒：翻卡片学习的时间（含再学一遍、错题学习、再次学习），退出或切到后台时不算。
 	`ALTER TABLE plans ADD COLUMN study_secs INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE plans ADD COLUMN deck_id TEXT NOT NULL DEFAULT 'core'`,
+	`ALTER TABLE plans ADD COLUMN relearning INTEGER NOT NULL DEFAULT 0`,
 	`CREATE INDEX IF NOT EXISTS plans_user_deck ON plans (user_id, deck_id, finished_at, id)`,
 	// 只回填有计划归属的旧作答。无法归属的全局卡片仍可复习。
 	`INSERT OR IGNORE INTO deck_learned (user_id, deck_id, word)
@@ -290,29 +291,33 @@ func (s *Store) ResetProgress(ctx context.Context, user string) error {
 // ---- 学习计划
 
 type Plan struct {
-	DeckID     string     `json:"deckId"`
-	ID         int        `json:"id"`
-	FirstN     int        `json:"firstN"`
-	Words      []string   `json:"words"`
-	Examples   int        `json:"examples"`
-	Pos        int        `json:"pos"` // 学到第几页，中途退出再进来从这里接着
-	CreatedAt  time.Time  `json:"createdAt"`
-	LearnedAt  *time.Time `json:"learnedAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
-	Correct    int        `json:"correct"`
-	Total      int        `json:"total"`
-	StudySecs  int        `json:"studySecs"` // 学习时长（秒）
+	Relearning        bool       `json:"relearning"`
+	OriginalWordCount int        `json:"originalWordCount"`
+	DeckID            string     `json:"deckId"`
+	ID                int        `json:"id"`
+	FirstN            int        `json:"firstN"`
+	Words             []string   `json:"words"`
+	Examples          int        `json:"examples"`
+	Pos               int        `json:"pos"` // 学到第几页，中途退出再进来从这里接着
+	CreatedAt         time.Time  `json:"createdAt"`
+	LearnedAt         *time.Time `json:"learnedAt"`
+	FinishedAt        *time.Time `json:"finishedAt"`
+	Correct           int        `json:"correct"`
+	Total             int        `json:"total"`
+	StudySecs         int        `json:"studySecs"` // 学习时长（秒）
 }
 
-const planCols = `id, first_n, words, examples, pos, created_at, learned_at, finished_at, correct, total, study_secs, deck_id`
+const planCols = `id, first_n, words, examples, pos, created_at, learned_at, finished_at, correct, total, study_secs, deck_id, relearning`
 
 func scanPlan(row interface{ Scan(...any) error }) (*Plan, error) {
 	var p Plan
 	var words string
-	if err := row.Scan(&p.ID, &p.FirstN, &words, &p.Examples, &p.Pos, &p.CreatedAt, &p.LearnedAt, &p.FinishedAt, &p.Correct, &p.Total, &p.StudySecs, &p.DeckID); err != nil {
+	if err := row.Scan(&p.ID, &p.FirstN, &words, &p.Examples, &p.Pos, &p.CreatedAt, &p.LearnedAt, &p.FinishedAt, &p.Correct, &p.Total, &p.StudySecs, &p.DeckID, &p.Relearning); err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(words), &p.Words)
+	p.OriginalWordCount = len(p.Words)
+	p.Relearning = p.FinishedAt == nil && (p.Relearning || (p.LearnedAt != nil && p.Pos > 0))
 	return &p, nil
 }
 
@@ -406,10 +411,10 @@ func (s *Store) Plans(ctx context.Context, user string) ([]*Plan, error) {
 
 // SavePlanPos 记下学到第几页；learned 表示整批词已经学完，下一步是计划测试。
 func (s *Store) SavePlanPos(ctx context.Context, user string, id, pos int, learned bool) error {
-	q := `UPDATE plans SET pos = ? WHERE user_id = ? AND id = ?`
+	q := `UPDATE plans SET pos = ?, relearning = (learned_at IS NOT NULL AND finished_at IS NULL) WHERE user_id = ? AND id = ?`
 	args := []any{pos, user, id}
 	if learned {
-		q = `UPDATE plans SET pos = ?, learned_at = COALESCE(learned_at, ?) WHERE user_id = ? AND id = ? AND finished_at IS NULL`
+		q = `UPDATE plans SET pos = ?, relearning = 0, learned_at = COALESCE(learned_at, ?) WHERE user_id = ? AND id = ? AND finished_at IS NULL`
 		args = []any{pos, s.now(), user, id}
 	}
 	res, err := s.db.ExecContext(ctx, q, args...)

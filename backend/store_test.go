@@ -63,6 +63,34 @@ func TestDeckLearningBackfillUsesPlanDeck(t *testing.T) {
 	}
 }
 
+func TestRelearningPersistsOnFirstCard(t *testing.T) {
+	ctx := context.Background()
+	store, deck, _ := newTestStore(t)
+	plan, err := store.CreatePlan(ctx, "user", deck.Range(1, 3), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		pos                 int
+		learned, relearning bool
+	}{
+		{1, false, false},
+		{0, true, false},
+		{0, false, true},
+		{2, false, true},
+		{0, false, true},
+		{0, true, false},
+	} {
+		if err := store.SavePlanPos(ctx, "user", plan.ID, step.pos, step.learned); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.Plan(ctx, "user", plan.ID)
+		if err != nil || got.Pos != step.pos || got.Relearning != step.relearning || got.OriginalWordCount != 3 {
+			t.Fatalf("step %+v: %+v, %v", step, got, err)
+		}
+	}
+}
+
 func TestPlanFlow(t *testing.T) {
 	ctx := context.Background()
 	s, deck, now := newTestStore(t)

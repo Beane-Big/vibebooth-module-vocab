@@ -93,7 +93,7 @@ export default function Home() {
                 {/* 学完了还没测完：可以把这批词从头完整地再学一遍，一遍不一定记得住。 */}
                 {plan.learnedAt && (
                   <a className={`${styles.button} secondary`} href={root + "study/?again"}>
-                    再学一遍
+                    {plan.relearning ? "继续学习" : "再学一遍"}
                   </a>
                 )}
               </div>

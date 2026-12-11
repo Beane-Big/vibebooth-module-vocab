@@ -553,7 +553,20 @@ func (h *handlers) withWords(v any, words, missed []string) map[string]any {
 		p.Words = h.known(words)
 		v = &p
 		if d := h.decks[p.DeckID]; d != nil {
-			return map[string]any{"item": v, "words": d.Lookup(words), "missed": d.Lookup(missed)}
+			lookup := func(keys []string) []*Word {
+				out := make([]*Word, 0, len(keys))
+				for _, key := range keys {
+					word := d.Get(key)
+					if word == nil {
+						word = h.deck.Get(key)
+					}
+					if word != nil {
+						out = append(out, word)
+					}
+				}
+				return out
+			}
+			return map[string]any{"item": v, "words": lookup(words), "missed": lookup(missed)}
 		}
 	case *Test:
 		test := *item

@@ -6,6 +6,7 @@
 
 - WikiMatrix 来源于 Wikimedia，数据及论文见 [OPUS WikiMatrix](https://opus.nlpl.eu/datasets/WikiMatrix)（CC BY-SA 4.0）。补充数据按词头索引，`src` 中的末尾数字是原始英中压缩包解压后的行号，中文统一转成简体。音标继续用下文的发音词典。
 - 编辑补句维护在 `deck/learning-example-additions.json`，构建时校验目标词形并去重。
+- 人工恢复的核心词条维护在 `deck/learning-core-curated.json`，只收录指定的比喻义及对应的五条原创双语例句。
 - `tatoeba-mt:<句子 id>` 和 `wikimatrix-mt:en-zh:<行号>` 标明英文原句出处，中文由 [Helsinki-NLP OPUS-MT](https://huggingface.co/Helsinki-NLP/opus-mt-en-zh)（Apache 2.0）离线翻译后经规则筛选。
 
 离线翻译只用于补充缺口。先运行 `node scripts/build-deck.mjs --collect-learning-candidates`，再执行：

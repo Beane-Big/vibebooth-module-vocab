@@ -32,6 +32,7 @@ export type Settings = {
 };
 
 export type Plan = {
+  relearning: boolean;
   deckId: string;
   id: number;
   firstN: number;
