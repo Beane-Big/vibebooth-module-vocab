@@ -64,15 +64,17 @@ func loadLearning(core *Deck, dict Dict) (*Deck, map[string]*Deck, error) {
 		dict[w] = entry
 	}
 	all := &Deck{Words: append(slices.Clone(core.Words), data.Words...)}
-	// 扩展词库按词头共用例句。核心词库已有两条以上例句，视频仍使用原词卡。
+	// 学习词库按词头共用补充例句；视频直接使用原核心词卡。
 	for i := range all.Words {
 		word := &all.Words[i]
-		if extra := examples[word.W]; len(word.Ex) < 2 && len(extra) > 0 {
-			word.Ex = append(slices.Clone(word.Ex), extra[:min(len(extra), 2-len(word.Ex))]...)
+		if extra := examples[word.W]; len(word.Ex) < 5 && len(extra) > 0 {
+			word.Ex = append(slices.Clone(word.Ex), extra[:min(len(extra), 5-len(word.Ex))]...)
 		}
 	}
 	all.index()
-	decks := map[string]*Deck{"core": core}
+	learningCore := &Deck{ID: core.ID, Name: core.Name, Words: all.Words[:len(core.Words)]}
+	learningCore.index()
+	decks := map[string]*Deck{"core": learningCore}
 	for _, info := range deckList[1:] {
 		keys := data.Memberships[info.ID]
 		if len(keys) == 0 {

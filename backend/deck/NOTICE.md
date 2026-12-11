@@ -2,7 +2,7 @@
 
 扩展词库由 `node scripts/build-deck.mjs --learning` 生成，输出 `learning.json`。该命令保留原始 `core.json` 和 `dict.json`，生成扩展词条、词库成员和核心词库的内容修订。更新核心词库后应同时重新生成学习数据。
 
-公共补充例句按词头存在 `learning-examples.json`。把 [WikiMatrix 英中原始句对](https://dl.fbaipublicfiles.com/laser/WikiMatrix/v1/WikiMatrix.en-zh.tsv.gz) 放到 `.cache/deck/` 后，运行 `node scripts/build-deck.mjs --fill-learning-examples`。脚本优先用 Tatoeba，再从 WikiMatrix 补充，已有例句保持原排序。`--audit-learning` 检查发布数据并把不足两句的词写入 `.cache/deck/learning-example-gaps.tsv`。验收全覆盖时用 `--require-two-examples`，有缺口会返回非零退出码。
+公共补充例句按词头存在 `learning-examples.json`。把 [WikiMatrix 英中原始句对](https://dl.fbaipublicfiles.com/laser/WikiMatrix/v1/WikiMatrix.en-zh.tsv.gz) 放到 `.cache/deck/` 后，运行 `node scripts/build-deck.mjs --fill-learning-examples`。脚本优先用 Tatoeba，再从 WikiMatrix 补充到五条，已有例句保留原排序。`--without-wiki` 只使用本地其他来源。`--audit-learning` 检查发布数据并把不足五句的词写入 `.cache/deck/learning-example-gaps.tsv`。用 `--require-five-examples` 验收五句覆盖，仍有缺口时返回非零退出码。
 
 - WikiMatrix 来源于 Wikimedia，数据及论文见 [OPUS WikiMatrix](https://opus.nlpl.eu/datasets/WikiMatrix)（CC BY-SA 4.0）。补充数据按词头索引，`src` 中的末尾数字是原始英中压缩包解压后的行号，中文统一转成简体。音标继续用下文的发音词典。
 - 编辑补句维护在 `deck/learning-example-additions.json`，构建时校验目标词形并去重。

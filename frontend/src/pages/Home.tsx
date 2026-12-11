@@ -83,7 +83,7 @@ export default function Home() {
           {plan ? (
             <>
               <p>
-                正在学 {planSpan(plan)} 这 {plan.words.length} 个词，每个词 {plan.examples} 条例句
+                正在学 {planSpan(plan)} 这 {plan.words.length} 个词，每个词最多 {settings.examples} 条例句
                 {plan.learnedAt ? "，已学完，还差计划测试" : ""}。
               </p>
               <div className="actions">
@@ -103,7 +103,7 @@ export default function Home() {
           ) : (
             <>
               <p>
-                下一个计划：{orderNames[settings.order].replace(/（.*）/, "")}，从{settings.startN ? `第 ${settings.startN} 个词` : ` ${data.nextWord} `}开始，学 {settings.planWords} 个，每个词 {settings.examples} 条例句。
+                下一个计划：{orderNames[settings.order].replace(/（.*）/, "")}，从{settings.startN ? `第 ${settings.startN} 个词` : ` ${data.nextWord} `}开始，学 {settings.planWords} 个，每个词最多 {settings.examples} 条例句。
               </p>
               <div className="actions">
                 <button className={styles.wide} onClick={create} disabled={busy}>
