@@ -73,6 +73,7 @@ func main() {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	registerExt(mux, deck)
+	registerLegacyVideoExt(mux, store.db, filepath.Join(dataDir, "videos"))
 	mux.Handle("/api/vocab/", guard(api))
 
 	srv := &http.Server{Addr: ":8000", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
