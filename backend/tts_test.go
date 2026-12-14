@@ -28,6 +28,13 @@ func TestSpeakerProxyAndWhitelist(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		etag := `"` + in["voice"] + ":" + in["text"] + `"`
+		if r.Header.Get("If-None-Match") == etag {
+			w.Header().Set("ETag", etag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
 		w.Header().Set("Content-Type", "audio/mpeg")
 		w.Write([]byte("mp3:" + in["voice"] + ":" + in["text"]))
 	}))
@@ -47,6 +54,22 @@ func TestSpeakerProxyAndWhitelist(t *testing.T) {
 	}
 	if gotPrefetch != "1" {
 		t.Fatalf("expected X-TTS-Prefetch=1, got %q", gotPrefetch)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, no-cache" {
+		t.Fatalf("expected Cache-Control private, no-cache, got %q", cc)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected ETag header from tts proxy")
+	}
+
+	// Conditional request with matching ETag returns 304
+	req = httptest.NewRequest(http.MethodGet, "/api/vocab/tts?voice=af_heart&text=Apple", nil)
+	req.Header.Set("If-None-Match", etag)
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("expected 304 Not Modified, got %d %q", rec.Code, rec.Body.String())
 	}
 
 	// Disallowed arbitrary text returns 400

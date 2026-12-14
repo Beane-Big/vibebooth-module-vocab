@@ -88,32 +88,39 @@ func (s *speaker) normalize(text string, zh bool) (string, bool) {
 	return "", false
 }
 
-func (s *speaker) audioWithPriority(ctx context.Context, voice, text string, prefetch bool) ([]byte, error) {
+func (s *speaker) audioWithPriority(ctx context.Context, voice, text string, prefetch bool, ifNoneMatch string) ([]byte, string, bool, error) {
 	body, _ := json.Marshal(map[string]string{"text": text, "voice": voice})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url+"/api/tts/ext/v1/synthesize", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if prefetch {
 		req.Header.Set("X-TTS-Prefetch", "1")
 	}
+	if ifNoneMatch != "" {
+		req.Header.Set("If-None-Match", ifNoneMatch)
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, "", false, ctx.Err()
 		}
-		return nil, fmt.Errorf("%w: %v", errTTSDown, err)
+		return nil, "", false, fmt.Errorf("%w: %v", errTTSDown, err)
 	}
 	defer resp.Body.Close()
+	etag := resp.Header.Get("ETag")
+	if resp.StatusCode == http.StatusNotModified {
+		return nil, etag, true, nil
+	}
 	if resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, errTTSDown
+		return nil, "", false, errTTSDown
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil || resp.StatusCode != http.StatusOK || len(data) == 0 {
-		return nil, fmt.Errorf("%w: %s %v", errTTSFailed, resp.Status, err)
+		return nil, "", false, fmt.Errorf("%w: %s %v", errTTSFailed, resp.Status, err)
 	}
-	return data, nil
+	return data, etag, false, nil
 }
 
 func (s *speaker) register(api *http.ServeMux) {
@@ -126,7 +133,7 @@ func (s *speaker) register(api *http.ServeMux) {
 			return
 		}
 		prefetch := r.Header.Get("X-Vocab-Prefetch") == "1"
-		data, err := s.audioWithPriority(r.Context(), voice, text, prefetch)
+		data, etag, notModified, err := s.audioWithPriority(r.Context(), voice, text, prefetch, r.Header.Get("If-None-Match"))
 		switch {
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			return
@@ -142,8 +149,16 @@ func (s *speaker) register(api *http.ServeMux) {
 		if fail(w, err) {
 			return
 		}
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
+		// 走 ETag 协商缓存：命中时返回 304 零流量；独立升级 tts 模块后 ETag 变化，浏览器自动刷新音频。
+		w.Header().Set("Cache-Control", "private, no-cache")
+		if notModified {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		w.Header().Set("Content-Type", "audio/mpeg")
-		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 		w.Write(data)
 	})
 }
