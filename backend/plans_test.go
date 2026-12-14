@@ -51,6 +51,28 @@ func TestCreatePlanFromSettings(t *testing.T) {
 	if p := create(); p.FirstN == 100 {
 		t.Fatalf("第二个计划应接着上次，而不是又从第 100 个开始")
 	}
+
+	// 允许设置 0 条例句（仅学单词），新建计划和保存进度都保留 0。
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/vocab/settings", strings.NewReader(`{"planWords":5,"examples":0}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存 0 条例句设置失败：%d %s", rec.Code, rec.Body.String())
+	}
+	if got, _ := s.Settings(ctx, "local"); got.Examples != 0 {
+		t.Fatalf("应保留 examples=0，实际 %d", got.Examples)
+	}
+	p0 := create()
+	if p0.Examples != 0 {
+		t.Fatalf("新建计划应继承 examples=0，实际 %d", p0.Examples)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("PUT", fmt.Sprintf("/api/vocab/plans/%d", p0.ID), strings.NewReader(`{"pos":2,"examples":0}`)))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("更新 examples=0 进度失败：%d %s", rec.Code, rec.Body.String())
+	}
+	if got, err := s.Plan(ctx, "local", p0.ID); err != nil || got.Pos != 2 || got.Examples != 0 {
+		t.Fatalf("更新后应保留 pos=2, examples=0，实际 %+v %v", got, err)
+	}
 }
 
 // 检测可以选几种题型，逗号隔开，不能重复，speak 已经不出了。

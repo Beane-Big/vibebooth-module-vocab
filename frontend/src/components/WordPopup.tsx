@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, phOf, type Entry } from "../api";
-import { speak } from "../speech";
+import { speakTransient } from "../speech";
 import styles from "./WordPopup.module.css";
 
 // 点例句里的词弹出的气泡：音标、释义、朗读；变形词（ran）同时显示原形（run）。
@@ -58,7 +58,7 @@ export default function WordPopup() {
     opener = (o) => {
       setOpen(o);
       setEntry(undefined);
-      speak(o.word, o.accent);
+      speakTransient(o.word, o.accent);
       const id = ++requestID.current;
       lookup(o.word).then((value) => { if (requestID.current === id) setEntry(value); });
     };
@@ -102,7 +102,7 @@ export default function WordPopup() {
       <div className={styles.head}>
         <strong className={styles.word}>{entry?.w ?? open.word.toLowerCase()}</strong>
         {entry && phOf(entry, open.accent) && <span className={styles.ph}>[ {phOf(entry, open.accent)} ]</span>}
-        <button className="link" onClick={() => speak(open.word, open.accent)} aria-label="朗读">
+        <button className="link" onClick={() => speakTransient(open.word, open.accent)} aria-label="朗读">
           🔊
         </button>
       </div>

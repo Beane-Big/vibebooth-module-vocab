@@ -1,7 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Settings, Word } from "../api";
-import { canSpeak, clearPrefetch, keepAudioAwake, onSpeechLoading, plainZhAll, prefetchSpeech, speak, stopSpeaking, wait } from "../speech";
+import {
+  canSpeak,
+  clearPrefetch,
+  keepAudioAwake,
+  onSpeechLoading,
+  pauseSpeaking,
+  plainZhAll,
+  prefetchSpeech,
+  resumeSpeaking,
+  setAutoPlaying,
+  speak,
+  stopSpeaking,
+  wait,
+} from "../speech";
 import ExitButton from "./ExitButton";
 import Icon from "./Icon";
 import { useImmersive } from "./Nav";
@@ -43,7 +56,7 @@ const wordZhRate = 0.9;
 
 // 学习卡片的播放器，卡片撑满播放器的高度。手动模式像翻卡片：卡片跟着手指左右拖、方向键或按钮翻页，每进一页读一遍英文；
 // 自动模式按“中文一遍 → 英文读几遍 → 停顿”一页页往下放（单词默认读两遍英文，例句三遍，第二遍拼读：一个词一个词地读），
-// 屏幕保持常亮，切到后台、点例句里的词查词时暂停。
+// 屏幕保持常亮，切换浏览器页签不中断自动播放；暂停或点例句里的词查词时保留精确进度，再次点击自动播放从暂停处继续。
 // 英文每遍之间的停顿默认和刚读完的英文一样长（乘以设置里的倍数），也可以在设置里改成固定秒数；翻到下一页前的停顿和它一样长。
 // 翻页、自动播放、再读一遍、翻页时朗读的开关都是卡片底部的图标按钮；最后一页下面多一个“学完了”。
 // 播放器挂着时是专注模式：导航收起，卡片铺满屏幕，左上角 × 退出。
@@ -56,7 +69,10 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
   const [readOnEnter, setReadOnEnter] = useState(() => localStorage.getItem("vocab.readOnEnter") === "1");
   const [landscape, setLandscape] = useState(false);
   const [loadingSpeech, setLoadingSpeech] = useState(false);
-  const run = useRef(0); // 每次翻页或停止都加 1，正在进行的朗读看到编号变了就停下
+  const run = useRef(0); // 每次翻页或彻底停止都加 1，正在进行的朗读看到编号变了就停下
+  const pausedRef = useRef(false); // 自动播放是否处于暂停挂起态（保留当前页精确断点）
+  const autoActiveRef = useRef(false); // 当前页是否有运行中或已暂停的自动播放协程
+  const pauseWaiters = useRef<Set<() => void>>(new Set());
   const stage = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; t: number; dx: number; id: number; moved: boolean } | null>(null);
   // 转了 90° 时，卡片的左右是屏幕的上下：拖动按屏幕的纵坐标算（往下拖是卡片往右）。
@@ -64,6 +80,53 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
   const sliding = useRef(0); // 换页动画的定时器，动画进行中为非 0；这时候再翻页或拖动先不理
   const page = pages[pos];
   const last = pos === pages.length - 1;
+
+  const notifyWaiters = () => {
+    for (const fn of [...pauseWaiters.current]) fn();
+  };
+
+  // 可暂停的等待器：暂停时冻结剩余毫秒数，恢复时只补完剩余时间；若被彻底停止（run 编号变更）立即退出。
+  function waitPausable(ms: number, id: number): Promise<void> {
+    if (ms <= 0 || run.current !== id) return Promise.resolve();
+    return new Promise((resolve) => {
+      let remaining = ms;
+      let timer = 0;
+      let startedAt = 0;
+      let done = false;
+
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        pauseWaiters.current.delete(onStateChange);
+        resolve();
+      };
+      const arm = () => {
+        startedAt = performance.now();
+        timer = window.setTimeout(finish, remaining);
+      };
+      const onStateChange = () => {
+        if (done) return;
+        if (run.current !== id) {
+          finish();
+          return;
+        }
+        if (pausedRef.current) {
+          if (timer) {
+            clearTimeout(timer);
+            timer = 0;
+            remaining = Math.max(0, remaining - (performance.now() - startedAt));
+          }
+        } else if (!timer) {
+          if (remaining <= 0) finish();
+          else arm();
+        }
+      };
+
+      pauseWaiters.current.add(onStateChange);
+      if (!pausedRef.current) arm();
+    });
+  }
 
   const go = (next: number) => {
     if (next < 0) return;
@@ -91,11 +154,15 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     };
     if (sliding.current) return;
     const el = stage.current;
-    if (!el || reduced()) {
+    // 后台页签跳过滑页过渡，避免切页动画定时器受限影响自动学习节奏。
+    if (!el || reduced() || document.hidden) {
       setStage("", "");
       return commit();
     }
     run.current++;
+    pausedRef.current = false;
+    autoActiveRef.current = false;
+    notifyWaiters();
     stopSpeaking();
     const w = el.offsetWidth;
     // 往后翻：旧卡片往左滑出，新卡片从右边进来；往前翻反过来。
@@ -112,14 +179,36 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     }, motion.out);
   }
 
+  // 暂停自动播放：保留当前音频毫秒位置与停顿断点，再次点自动播放时原位继续。
+  const pauseAuto = () => {
+    if (!auto) return;
+    pausedRef.current = true;
+    pauseSpeaking();
+    notifyWaiters();
+    setAuto(false);
+  };
+
+  // 彻底停止：清空断点与当前朗读（翻页、退出、学完或点重播当前卡片时调用）。
   const stop = () => {
     run.current++;
+    pausedRef.current = false;
+    autoActiveRef.current = false;
+    notifyWaiters();
     setAuto(false);
     stopSpeaking();
   };
-  // 开始自动播放要在点击里调（iPhone 只允许在点击里打开 Web Audio），保持蓝牙音频通道的声音也在这里打开。
+
+  // 开始或恢复自动播放要在点击里调（iPhone 只允许在点击里打开 Web Audio），保持蓝牙音频通道的声音也在这里打开。
   const play = () => {
     keepAudioAwake(true);
+    if (autoActiveRef.current && pausedRef.current) {
+      pausedRef.current = false;
+      resumeSpeaking();
+      notifyWaiters();
+      setAuto(true);
+      return;
+    }
+    pausedRef.current = false;
     setAuto(true);
   };
 
@@ -136,16 +225,16 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
       prefetchSpeech(en, accent);
       await zhPromise;
       if (run.current !== id) return 0;
-      await wait(zhGap);
+      await waitPausable(zhGap, id);
     }
     let spoken = 0; // 最近一遍正常读的时长，停顿按它算
     for (let i = 0; i < repeat && run.current === id; i++) {
-      if (i > 0) await wait(pauseAfter(spoken));
+      if (i > 0) await waitPausable(pauseAfter(spoken), id);
       if (run.current !== id) break;
       if (spell && i === 1) {
         for (const [k, w] of tokensOf(en).entries()) {
           if (run.current !== id) break;
-          if (k > 0) await wait(spellGap);
+          if (k > 0) await waitPausable(spellGap, id);
           if (run.current === id) await speak(w, accent, rate);
         }
       } else spoken = await speak(en, accent, rate);
@@ -153,16 +242,28 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     return pauseAfter(spoken);
   }
 
-  // 进入新的一页：手动模式读一遍英文；自动模式读完、停顿后翻到下一页。
-  // 只在真的换了页时才“进页读一遍”：点暂停（auto 变成 false）不算换页，不再重读这一句。
+  // 进入新的一页：手动模式按开关读一遍英文；自动模式读完、停顿后翻到下一页。
+  // 暂停与继续（同一页内 auto 切换）不重置当前页播放协程，从断点无缝续播。
   const shownPos = useRef(-1);
   useEffect(() => {
-    const id = ++run.current;
     const entered = shownPos.current !== pos;
     shownPos.current = pos;
-    clearPrefetch();
-    stopSpeaking();
+
+    if (entered) {
+      run.current++;
+      pausedRef.current = false;
+      autoActiveRef.current = false;
+      notifyWaiters();
+      clearPrefetch();
+      stopSpeaking();
+    }
+
     if (auto) {
+      if (autoActiveRef.current) return;
+      const id = ++run.current;
+      autoActiveRef.current = true;
+      clearPrefetch();
+      stopSpeaking();
       const isEx = page.example >= 0;
       const spell = isEx && settings.spellOut;
       // 先启动当前页朗读，再把拼读单词和下一页放进低优先级后台预取队列（等当前音频拿到后才依次预取）。
@@ -170,7 +271,7 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
         const pause = await read(id, isEx ? settings.sentRepeat : settings.wordRepeat, settings.autoZh, spell);
         if (run.current !== id) return;
         // 翻页动画也算在停顿里，翻到下一页前停的和每遍之间一样长。
-        await wait(Math.max(0, pause - (reduced() ? 0 : motion.out)));
+        await waitPausable(Math.max(0, pause - (reduced() || document.hidden ? 0 : motion.out)), id);
         if (run.current === id) go(pos + 1);
       })();
       if (spell) for (const w of tokensOf(enOf(page))) prefetchSpeech(w, settings.accent);
@@ -179,6 +280,9 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
         prefetchSpeech(enOf(pages[pos + 1]), settings.accent);
       }
     } else {
+      // 暂停态保留当前页朗读与停顿断点，不打断。
+      if (pausedRef.current) return;
+      const id = run.current;
       if (readOnEnter && entered) {
         wait(readDelay).then(() => {
           if (run.current === id) read(id, 1, false);
@@ -188,27 +292,51 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
         prefetchSpeech(enOf(pages[pos + 1]), settings.accent);
       }
     }
-    return () => {
-      run.current++;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pos, auto]);
 
-  // 自动播放时保持屏幕常亮、保持蓝牙音频通道不断（见 speech.ts 的 keepAudioAwake）；切到后台（锁屏、切应用）就停下，回来再点播放。
+  // 自动播放时保持屏幕常亮、保持蓝牙音频通道不断（见 speech.ts 的 keepAudioAwake）；
+  // 切换浏览器页签不中断自动播放，切回前台时重新申请屏幕常亮锁。
   useEffect(() => {
+    setAutoPlaying(auto);
     if (!auto) return;
     keepAudioAwake(true);
     let lock: WakeLockSentinel | undefined;
-    navigator.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => {});
-    const onHide = () => document.hidden && stop();
-    document.addEventListener("visibilitychange", onHide);
+    const requestLock = () => {
+      if (document.hidden) return;
+      navigator.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => {});
+    };
+    requestLock();
+    const onVisible = () => {
+      if (!document.hidden) requestLock();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
+      setAutoPlaying(false);
       keepAudioAwake(false);
       lock?.release().catch(() => {});
-      document.removeEventListener("visibilitychange", onHide);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto]);
+
+  // 系统媒体控件（切页签时可通过浏览器/系统媒体键暂停与续播）。
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    try {
+      navigator.mediaSession.setActionHandler("play", play);
+      navigator.mediaSession.setActionHandler("pause", pauseAuto);
+    } catch {
+      // 浏览器不支持时忽略
+    }
+    return () => {
+      try {
+        navigator.mediaSession.setActionHandler("play", null);
+        navigator.mediaSession.setActionHandler("pause", null);
+      } catch {
+        // 忽略
+      }
+    };
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -217,7 +345,7 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
       else if (e.key === "ArrowLeft") go(pos - 1);
       else if (e.key === " ") {
         e.preventDefault();
-        if (auto) stop();
+        if (auto) pauseAuto();
         else play();
       }
     };
@@ -231,6 +359,11 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     () => () => {
       clearTimeout(sliding.current);
       run.current++;
+      pausedRef.current = false;
+      autoActiveRef.current = false;
+      notifyWaiters();
+      setAutoPlaying(false);
+      keepAudioAwake(false);
       clearPrefetch();
       stopSpeaking();
     },
@@ -262,8 +395,8 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     if (!d || d.id !== e.pointerId) return;
     drag.current = null;
     if (!d.moved) {
-      // 轻点卡片不朗读（再读一遍用底部按钮）；点在例句的词上是查词，自动播放中就先暂停。
-      if (e.type === "pointerup" && auto && (e.target as HTMLElement).closest("[data-w]")) stop();
+      // 轻点卡片不朗读（再读一遍用底部按钮）；点在例句的词上是查词，自动播放中就先暂停（保留断点）。
+      if (e.type === "pointerup" && auto && (e.target as HTMLElement).closest("[data-w]")) pauseAuto();
       return;
     }
     const fast = Math.abs(d.dx) / Math.max(1, e.timeStamp - d.t) > 0.5 && Math.abs(d.dx) > 30;
@@ -289,7 +422,7 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
         <Icon name="prev" />
       </button>
       {auto ? (
-        <button type="button" className={`${styles.icon} ${styles.main} ${loadingSpeech ? styles.loading : ""}`} onClick={stop} aria-label="暂停" title={loadingSpeech ? "语音准备中…" : "暂停"}>
+        <button type="button" className={`${styles.icon} ${styles.main} ${loadingSpeech ? styles.loading : ""}`} onClick={pauseAuto} aria-label="暂停" title={loadingSpeech ? "语音准备中…" : "暂停"}>
           <Icon name="pause" />
         </button>
       ) : (
@@ -302,6 +435,7 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
           type="button"
           className={`${styles.icon} ${loadingSpeech ? styles.loading : ""}`}
           onClick={() => {
+            stop();
             clearPrefetch();
             read(++run.current, 1, true);
           }}
@@ -376,4 +510,3 @@ export default function Player({ words, examples, settings, start = 0, onPos, on
     </div>
   );
 }
-

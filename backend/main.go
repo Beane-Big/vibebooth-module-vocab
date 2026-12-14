@@ -168,7 +168,7 @@ func (h *handlers) register(api *http.ServeMux) {
 		writeJSON(w, http.StatusOK, st)
 	})
 	api.HandleFunc("PUT /api/vocab/settings", func(w http.ResponseWriter, r *http.Request) {
-		var in Settings
+		in := defaultSettings()
 		if !decode(w, r, &in) {
 			return
 		}
@@ -241,7 +241,7 @@ func (h *handlers) register(api *http.ServeMux) {
 		var in struct {
 			From        int  `json:"from"`
 			Count       int  `json:"count"`
-			Examples    int  `json:"examples"`
+			Examples    *int `json:"examples"`
 			KeepCurrent bool `json:"keepCurrent"`
 		}
 		if !decode(w, r, &in) {
@@ -255,8 +255,9 @@ func (h *handlers) register(api *http.ServeMux) {
 		if in.Count == 0 {
 			in.Count = st.PlanWords
 		}
-		if in.Examples == 0 {
-			in.Examples = st.Examples
+		examples := st.Examples
+		if in.Examples != nil {
+			examples = *in.Examples
 		}
 		usedStart := in.From <= 0 && st.StartN > 0
 		if usedStart {
@@ -266,8 +267,8 @@ func (h *handlers) register(api *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, "每个计划学 1 到 100 个词")
 			return
 		}
-		if in.Examples < 2 || in.Examples > 5 {
-			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
+		if examples < 0 || examples > 5 {
+			writeError(w, http.StatusBadRequest, "每个词 0 到 5 条例句")
 			return
 		}
 		byDeck, err := h.store.LearnedByDeck(r.Context(), user)
@@ -280,7 +281,7 @@ func (h *handlers) register(api *http.ServeMux) {
 		if in.From <= 0 {
 			in.From, _ = NextPos(ordered, learned)
 		}
-		plan, created, err := h.store.createDeckPlan(r.Context(), user, Pick(ordered, in.From, in.Count, learned), in.Examples, deck.ID, in.KeepCurrent)
+		plan, created, err := h.store.createDeckPlan(r.Context(), user, Pick(ordered, in.From, in.Count, learned), examples, deck.ID, in.KeepCurrent)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -320,17 +321,21 @@ func (h *handlers) register(api *http.ServeMux) {
 		var in struct {
 			Pos      int  `json:"pos"`
 			Learned  bool `json:"learned"`
-			Examples int  `json:"examples"`
+			Examples *int `json:"examples"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
 		id, _ := strconv.Atoi(r.PathValue("id"))
-		if in.Examples != 0 && (in.Examples < 2 || in.Examples > 5) {
-			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
-			return
+		examples := -1
+		if in.Examples != nil {
+			if *in.Examples < 0 || *in.Examples > 5 {
+				writeError(w, http.StatusBadRequest, "每个词 0 到 5 条例句")
+				return
+			}
+			examples = *in.Examples
 		}
-		if fail(w, h.store.savePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned, in.Examples)) {
+		if fail(w, h.store.savePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned, examples)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

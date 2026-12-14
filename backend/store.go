@@ -166,7 +166,7 @@ type Settings struct {
 	Guided     bool           `json:"guided"`
 	PlanWords  int            `json:"planWords"`  // 每个学习计划学几个词
 	StartN     int            `json:"startN"`     // 下一个计划从学习顺序的第几个词开始，0 表示从第一个没学过的词开始；用过一次就回到 0
-	Examples   int            `json:"examples"`   // 每个词几条例句，2–5
+	Examples   int            `json:"examples"`   // 每个词几条例句，0–5（0 表示不学例句）
 	SentencePh bool           `json:"sentencePh"` // 例句下面显示整句音标
 	Accent     string         `json:"accent"`     // en-US 或 en-GB
 	Rate       float64        `json:"rate"`       // 朗读语速，0.5–1.5
@@ -200,7 +200,7 @@ func (s *Settings) Normalize() {
 		*v = max(lo, min(hi, *v))
 	}
 	clamp(&s.PlanWords, 1, 100, d.PlanWords)
-	clamp(&s.Examples, 2, 5, d.Examples)
+	s.Examples = max(0, min(5, s.Examples))
 	clamp(&s.WordRepeat, 1, 5, d.WordRepeat)
 	clamp(&s.SentRepeat, 1, 5, d.SentRepeat)
 	clamp(&s.WrongClear, 1, 10, d.WrongClear)
@@ -435,18 +435,18 @@ func (s *Store) Plans(ctx context.Context, user string) ([]*Plan, error) {
 
 // SavePlanPos 记下学到第几页；learned 表示整批词已经学完，下一步是计划测试。
 func (s *Store) SavePlanPos(ctx context.Context, user string, id, pos int, learned bool) error {
-	return s.savePlanPos(ctx, user, id, pos, learned, 0)
+	return s.savePlanPos(ctx, user, id, pos, learned, -1)
 }
 
-// 保存页码时一并保存该页码所用的例句数。旧客户端传 0，沿用原来的排版。
+// 保存页码时一并保存该页码所用的例句数。examples < 0 表示未传入，沿用原来的排版。
 func (s *Store) savePlanPos(ctx context.Context, user string, id, pos int, learned bool, examples int) error {
-	q := `UPDATE plans SET pos = ?, examples = CASE WHEN finished_at IS NULL THEN COALESCE(NULLIF(?, 0), examples) ELSE examples END,
+	q := `UPDATE plans SET pos = ?, examples = CASE WHEN finished_at IS NULL AND ? >= 0 THEN ? ELSE examples END,
 		relearning = (learned_at IS NOT NULL AND finished_at IS NULL) WHERE user_id = ? AND id = ?`
-	args := []any{pos, examples, user, id}
+	args := []any{pos, examples, examples, user, id}
 	if learned {
-		q = `UPDATE plans SET pos = ?, examples = COALESCE(NULLIF(?, 0), examples),
+		q = `UPDATE plans SET pos = ?, examples = CASE WHEN ? >= 0 THEN ? ELSE examples END,
 			relearning = 0, learned_at = COALESCE(learned_at, ?) WHERE user_id = ? AND id = ? AND finished_at IS NULL`
-		args = []any{pos, examples, s.now(), user, id}
+		args = []any{pos, examples, examples, s.now(), user, id}
 	}
 	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {

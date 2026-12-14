@@ -1,0 +1,1029 @@
+diff --git a/module.yaml b/module.yaml
+--- a/module.yaml
++++ b/module.yaml
+@@ -4,7 +4,7 @@
+ name: "背单词"
+ description: "按计划背英语单词，每个词配例句，自动复习和错题本"
+ icon: icon.svg
+-version: 0.9.0           # 发布新版本前改大
++version: 0.9.1           # 发布新版本前改大
+ services:                # 哪个容器接哪个网址前缀，安装器据此生成网关路由
+   frontend: {port: 80}   # 容器 vocab-frontend → /apps/vocab/
+   backend: {port: 8000}  # 容器 vocab-backend → /api/vocab/，健康检查 /api/vocab/health
+diff --git a/backend/store.go b/backend/store.go
+--- a/backend/store.go
++++ b/backend/store.go
+@@ -166,7 +166,7 @@
+ 	Guided     bool           `json:"guided"`
+ 	PlanWords  int            `json:"planWords"`  // 每个学习计划学几个词
+ 	StartN     int            `json:"startN"`     // 下一个计划从学习顺序的第几个词开始，0 表示从第一个没学过的词开始；用过一次就回到 0
+-	Examples   int            `json:"examples"`   // 每个词几条例句，2–5
++	Examples   int            `json:"examples"`   // 每个词几条例句，0–5（0 表示不学例句）
+ 	SentencePh bool           `json:"sentencePh"` // 例句下面显示整句音标
+ 	Accent     string         `json:"accent"`     // en-US 或 en-GB
+ 	Rate       float64        `json:"rate"`       // 朗读语速，0.5–1.5
+@@ -200,7 +200,7 @@
+ 		*v = max(lo, min(hi, *v))
+ 	}
+ 	clamp(&s.PlanWords, 1, 100, d.PlanWords)
+-	clamp(&s.Examples, 2, 5, d.Examples)
++	s.Examples = max(0, min(5, s.Examples))
+ 	clamp(&s.WordRepeat, 1, 5, d.WordRepeat)
+ 	clamp(&s.SentRepeat, 1, 5, d.SentRepeat)
+ 	clamp(&s.WrongClear, 1, 10, d.WrongClear)
+@@ -435,18 +435,18 @@
+ 
+ // SavePlanPos 记下学到第几页；learned 表示整批词已经学完，下一步是计划测试。
+ func (s *Store) SavePlanPos(ctx context.Context, user string, id, pos int, learned bool) error {
+-	return s.savePlanPos(ctx, user, id, pos, learned, 0)
+-}
+-
+-// 保存页码时一并保存该页码所用的例句数。旧客户端传 0，沿用原来的排版。
++	return s.savePlanPos(ctx, user, id, pos, learned, -1)
++}
++
++// 保存页码时一并保存该页码所用的例句数。examples < 0 表示未传入，沿用原来的排版。
+ func (s *Store) savePlanPos(ctx context.Context, user string, id, pos int, learned bool, examples int) error {
+-	q := `UPDATE plans SET pos = ?, examples = CASE WHEN finished_at IS NULL THEN COALESCE(NULLIF(?, 0), examples) ELSE examples END,
++	q := `UPDATE plans SET pos = ?, examples = CASE WHEN finished_at IS NULL AND ? >= 0 THEN ? ELSE examples END,
+ 		relearning = (learned_at IS NOT NULL AND finished_at IS NULL) WHERE user_id = ? AND id = ?`
+-	args := []any{pos, examples, user, id}
++	args := []any{pos, examples, examples, user, id}
+ 	if learned {
+-		q = `UPDATE plans SET pos = ?, examples = COALESCE(NULLIF(?, 0), examples),
++		q = `UPDATE plans SET pos = ?, examples = CASE WHEN ? >= 0 THEN ? ELSE examples END,
+ 			relearning = 0, learned_at = COALESCE(learned_at, ?) WHERE user_id = ? AND id = ? AND finished_at IS NULL`
+-		args = []any{pos, examples, s.now(), user, id}
++		args = []any{pos, examples, examples, s.now(), user, id}
+ 	}
+ 	res, err := s.db.ExecContext(ctx, q, args...)
+ 	if err != nil {
+diff --git a/backend/main.go b/backend/main.go
+--- a/backend/main.go
++++ b/backend/main.go
+@@ -168,7 +168,7 @@
+ 		writeJSON(w, http.StatusOK, st)
+ 	})
+ 	api.HandleFunc("PUT /api/vocab/settings", func(w http.ResponseWriter, r *http.Request) {
+-		var in Settings
++		in := defaultSettings()
+ 		if !decode(w, r, &in) {
+ 			return
+ 		}
+@@ -241,7 +241,7 @@
+ 		var in struct {
+ 			From        int  `json:"from"`
+ 			Count       int  `json:"count"`
+-			Examples    int  `json:"examples"`
++			Examples    *int `json:"examples"`
+ 			KeepCurrent bool `json:"keepCurrent"`
+ 		}
+ 		if !decode(w, r, &in) {
+@@ -255,8 +255,9 @@
+ 		if in.Count == 0 {
+ 			in.Count = st.PlanWords
+ 		}
+-		if in.Examples == 0 {
+-			in.Examples = st.Examples
++		examples := st.Examples
++		if in.Examples != nil {
++			examples = *in.Examples
+ 		}
+ 		usedStart := in.From <= 0 && st.StartN > 0
+ 		if usedStart {
+@@ -266,8 +267,8 @@
+ 			writeError(w, http.StatusBadRequest, "每个计划学 1 到 100 个词")
+ 			return
+ 		}
+-		if in.Examples < 2 || in.Examples > 5 {
+-			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
++		if examples < 0 || examples > 5 {
++			writeError(w, http.StatusBadRequest, "每个词 0 到 5 条例句")
+ 			return
+ 		}
+ 		byDeck, err := h.store.LearnedByDeck(r.Context(), user)
+@@ -280,7 +281,7 @@
+ 		if in.From <= 0 {
+ 			in.From, _ = NextPos(ordered, learned)
+ 		}
+-		plan, created, err := h.store.createDeckPlan(r.Context(), user, Pick(ordered, in.From, in.Count, learned), in.Examples, deck.ID, in.KeepCurrent)
++		plan, created, err := h.store.createDeckPlan(r.Context(), user, Pick(ordered, in.From, in.Count, learned), examples, deck.ID, in.KeepCurrent)
+ 		if err != nil {
+ 			writeError(w, http.StatusBadRequest, err.Error())
+ 			return
+@@ -320,17 +321,21 @@
+ 		var in struct {
+ 			Pos      int  `json:"pos"`
+ 			Learned  bool `json:"learned"`
+-			Examples int  `json:"examples"`
++			Examples *int `json:"examples"`
+ 		}
+ 		if !decode(w, r, &in) {
+ 			return
+ 		}
+ 		id, _ := strconv.Atoi(r.PathValue("id"))
+-		if in.Examples != 0 && (in.Examples < 2 || in.Examples > 5) {
+-			writeError(w, http.StatusBadRequest, "每个词 2 到 5 条例句")
+-			return
+-		}
+-		if fail(w, h.store.savePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned, in.Examples)) {
++		examples := -1
++		if in.Examples != nil {
++			if *in.Examples < 0 || *in.Examples > 5 {
++				writeError(w, http.StatusBadRequest, "每个词 0 到 5 条例句")
++				return
++			}
++			examples = *in.Examples
++		}
++		if fail(w, h.store.savePlanPos(r.Context(), userID(r), id, max(0, in.Pos), in.Learned, examples)) {
+ 			return
+ 		}
+ 		w.WriteHeader(http.StatusNoContent)
+diff --git a/backend/plans_test.go b/backend/plans_test.go
+--- a/backend/plans_test.go
++++ b/backend/plans_test.go
+@@ -51,6 +51,28 @@
+ 	if p := create(); p.FirstN == 100 {
+ 		t.Fatalf("第二个计划应接着上次，而不是又从第 100 个开始")
+ 	}
++
++	// 允许设置 0 条例句（仅学单词），新建计划和保存进度都保留 0。
++	rec := httptest.NewRecorder()
++	h.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/vocab/settings", strings.NewReader(`{"planWords":5,"examples":0}`)))
++	if rec.Code != http.StatusOK {
++		t.Fatalf("保存 0 条例句设置失败：%d %s", rec.Code, rec.Body.String())
++	}
++	if got, _ := s.Settings(ctx, "local"); got.Examples != 0 {
++		t.Fatalf("应保留 examples=0，实际 %d", got.Examples)
++	}
++	p0 := create()
++	if p0.Examples != 0 {
++		t.Fatalf("新建计划应继承 examples=0，实际 %d", p0.Examples)
++	}
++	rec = httptest.NewRecorder()
++	h.ServeHTTP(rec, httptest.NewRequest("PUT", fmt.Sprintf("/api/vocab/plans/%d", p0.ID), strings.NewReader(`{"pos":2,"examples":0}`)))
++	if rec.Code != http.StatusNoContent {
++		t.Fatalf("更新 examples=0 进度失败：%d %s", rec.Code, rec.Body.String())
++	}
++	if got, err := s.Plan(ctx, "local", p0.ID); err != nil || got.Pos != 2 || got.Examples != 0 {
++		t.Fatalf("更新后应保留 pos=2, examples=0，实际 %+v %v", got, err)
++	}
+ }
+ 
+ // 检测可以选几种题型，逗号隔开，不能重复，speak 已经不出了。
+diff --git a/frontend/src/pages/SettingsPage.tsx b/frontend/src/pages/SettingsPage.tsx
+--- a/frontend/src/pages/SettingsPage.tsx
++++ b/frontend/src/pages/SettingsPage.tsx
+@@ -175,7 +175,7 @@
+             {/* 随机顺序的“第几个”没有意义，不显示。 */}
+             {s.order !== "random" && <Row label="从第几个词开始">{num("startN", 0, 99999, "不填")}</Row>}
+             <Row label="每个词最多显示几条例句">
+-              <Select value={s.examples} onChange={(v) => set("examples", v)} options={[2, 3, 4, 5].map((n) => [n, `${n} 条`])} />
++              <Select value={s.examples} onChange={(v) => set("examples", v)} options={[0, 1, 2, 3, 4, 5].map((n) => [n, n === 0 ? "0 条（不学例句）" : `${n} 条`])} />
+             </Row>
+           </Group>
+ 
+diff --git a/frontend/src/pages/Home.tsx b/frontend/src/pages/Home.tsx
+--- a/frontend/src/pages/Home.tsx
++++ b/frontend/src/pages/Home.tsx
+@@ -83,7 +83,7 @@
+           {plan ? (
+             <>
+               <p>
+-                正在学 {planSpan(plan)} 这 {plan.words.length} 个词，每个词最多 {settings.examples} 条例句
++                正在学 {planSpan(plan)} 这 {plan.words.length} 个词，{settings.examples > 0 ? `每个词最多 ${settings.examples} 条例句` : "不学例句"}
+                 {plan.learnedAt ? "，已学完，还差计划测试" : ""}。
+               </p>
+               <div className="actions">
+@@ -103,7 +103,7 @@
+           ) : (
+             <>
+               <p>
+-                下一个计划：{orderNames[settings.order].replace(/（.*）/, "")}，从{settings.startN ? `第 ${settings.startN} 个词` : ` ${data.nextWord} `}开始，学 {settings.planWords} 个，每个词最多 {settings.examples} 条例句。
++                下一个计划：{orderNames[settings.order].replace(/（.*）/, "")}，从{settings.startN ? `第 ${settings.startN} 个词` : ` ${data.nextWord} `}开始，学 {settings.planWords} 个，{settings.examples > 0 ? `每个词最多 ${settings.examples} 条例句` : "不学例句"}。
+               </p>
+               <div className="actions">
+                 <button className={styles.wide} onClick={create} disabled={busy}>
+diff --git a/frontend/src/pages/History.tsx b/frontend/src/pages/History.tsx
+--- a/frontend/src/pages/History.tsx
++++ b/frontend/src/pages/History.tsx
+@@ -52,7 +52,7 @@
+               <Ring value={plan.item.correct} total={plan.item.total} label={`${plan.item.correct}/${plan.item.total}`} sub="计划测试答对" />
+               <div className={styles.chips}>
+                 <span className={styles.chip}>{plan.item.words.length} 个词</span>
+-                <span className={styles.chip}>每个词 {plan.item.examples} 条例句</span>
++                <span className={styles.chip}>{plan.item.examples > 0 ? `每个词 ${plan.item.examples} 条例句` : "不学例句"}</span>
+                 {plan.item.finishedAt && <span className={styles.chip}>{date(plan.item.finishedAt)}</span>}
+                 {plan.item.studySecs > 0 && <span className={styles.chip}>学习 {durationText(plan.item.studySecs)}</span>}
+               </div>
+diff --git a/frontend/src/components/Quiz.tsx b/frontend/src/components/Quiz.tsx
+--- a/frontend/src/components/Quiz.tsx
++++ b/frontend/src/components/Quiz.tsx
+@@ -77,8 +77,8 @@
+ 
+   const word = words[i];
+   const list: Mode[] = mode === "mix" ? ["listen", "look"] : Array.isArray(mode) ? mode : [mode];
+-  // 例句：从前几条里轮着取，填词类的题优先取含目标词的那条。
+-  const pool = word ? word.ex.slice(0, examples) : [];
++  // 例句：从前几条里轮着取，填词类的题优先取含目标词的那条；学习设置为 0 条例句时，测试仍从词库例句正常出题。
++  const pool = word ? (examples > 0 ? word.ex.slice(0, examples) : word.ex) : [];
+   const hasTarget = (e: (typeof pool)[number]) => tokens(e.en).some((t) => word.forms.includes(t.toLowerCase()));
+   const start = pool.length ? i % pool.length : 0;
+   const ex = pool.length ? ([...pool.slice(start), ...pool.slice(0, start)].find(hasTarget) ?? pool[start]) : undefined;
+diff --git a/frontend/src/components/WordPopup.tsx b/frontend/src/components/WordPopup.tsx
+--- a/frontend/src/components/WordPopup.tsx
++++ b/frontend/src/components/WordPopup.tsx
+@@ -1,7 +1,7 @@
+ import { useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { createPortal } from "react-dom";
+ import { api, phOf, type Entry } from "../api";
+-import { speak } from "../speech";
++import { speakTransient } from "../speech";
+ import styles from "./WordPopup.module.css";
+ 
+ // 点例句里的词弹出的气泡：音标、释义、朗读；变形词（ran）同时显示原形（run）。
+@@ -58,7 +58,7 @@
+     opener = (o) => {
+       setOpen(o);
+       setEntry(undefined);
+-      speak(o.word, o.accent);
++      speakTransient(o.word, o.accent);
+       const id = ++requestID.current;
+       lookup(o.word).then((value) => { if (requestID.current === id) setEntry(value); });
+     };
+@@ -102,7 +102,7 @@
+       <div className={styles.head}>
+         <strong className={styles.word}>{entry?.w ?? open.word.toLowerCase()}</strong>
+         {entry && phOf(entry, open.accent) && <span className={styles.ph}>[ {phOf(entry, open.accent)} ]</span>}
+-        <button className="link" onClick={() => speak(open.word, open.accent)} aria-label="朗读">
++        <button className="link" onClick={() => speakTransient(open.word, open.accent)} aria-label="朗读">
+           🔊
+         </button>
+       </div>
+diff --git a/frontend/src/components/useStudyTimer.ts b/frontend/src/components/useStudyTimer.ts
+--- a/frontend/src/components/useStudyTimer.ts
++++ b/frontend/src/components/useStudyTimer.ts
+@@ -1,39 +1,56 @@
+ import { useEffect } from "react";
+ import { api } from "../api";
+-import { lastSpokenAt } from "../speech";
++import { isAutoPlaying, lastSpokenAt } from "../speech";
+ 
+ // 一直没碰屏幕、也没在朗读这么久，就当人走开了，不再计时（毫秒）。
+ const idleAfter = 3 * 60_000;
+-// 攒够这么多秒报一次；暂停时（退出、切到后台、关掉页面）也把攒下的报上去。
++// 攒够这么多秒报一次；退出、未自动播放切到后台、关掉页面时也把攒下的报上去。
+ const flushEvery = 30;
++// 单次定时器增量上限（秒），避免系统休眠唤醒把休眠时间误算进去。
++const maxStepSecs = 10;
+ 
+-// 记学习时长：active 为真、页面在前台、人还在（三分钟内碰过屏幕或在朗读）的每一秒都算，
+-// 退出学习、锁屏、切到别的应用时就停下，回来接着算。时间记在这个学习计划上（再学一遍、错题学习也算）。
++// 记学习时长：active 为真时，页面在前台（三分钟内碰过屏幕或在朗读），或切到后台但正在自动学习的时间都算；
++// 退出学习、关闭页面、或未开启自动学习时切到后台就停下，回来接着算。时间记在这个学习计划上（再学一遍、错题学习也算）。
+ export function useStudyTimer(planId: number | undefined, active: boolean) {
+   useEffect(() => {
+     if (!planId || !active) return;
+-    let secs = 0;
++    let acc = 0;
+     let lastInput = performance.now();
++    let lastTick = lastInput;
+     const flush = () => {
+-      if (secs > 0) api.studyTime(planId, secs).catch(() => {});
+-      secs = 0;
++      const whole = Math.floor(acc);
++      if (whole > 0) {
++        acc -= whole;
++        api.studyTime(planId, Math.min(300, whole)).catch(() => {});
++      }
+     };
+     const onInput = () => (lastInput = performance.now());
+     const tick = window.setInterval(() => {
+-      if (document.hidden) return;
+-      if (performance.now() - Math.max(lastInput, lastSpokenAt) > idleAfter) return;
+-      if (++secs >= flushEvery) flush();
++      const now = performance.now();
++      const dt = Math.min(maxStepSecs, Math.max(0, (now - lastTick) / 1000));
++      lastTick = now;
++      const auto = isAutoPlaying();
++      if (document.hidden && !auto) return;
++      if (!auto && now - Math.max(lastInput, lastSpokenAt) > idleAfter) return;
++      acc += dt;
++      if (acc >= flushEvery) flush();
+     }, 1000);
+-    const onHide = () => document.hidden && flush();
++    const onVisibilityChange = () => {
++      if (document.hidden) {
++        if (!isAutoPlaying()) flush();
++      } else {
++        lastTick = performance.now();
++      }
++    };
+     window.addEventListener("pointerdown", onInput, true);
+     window.addEventListener("keydown", onInput, true);
+-    document.addEventListener("visibilitychange", onHide);
++    document.addEventListener("visibilitychange", onVisibilityChange);
+     window.addEventListener("pagehide", flush);
+     return () => {
+       clearInterval(tick);
+       window.removeEventListener("pointerdown", onInput, true);
+       window.removeEventListener("keydown", onInput, true);
+-      document.removeEventListener("visibilitychange", onHide);
++      document.removeEventListener("visibilitychange", onVisibilityChange);
+       window.removeEventListener("pagehide", flush);
+       flush();
+     };
+diff --git a/frontend/src/speech.ts b/frontend/src/speech.ts
+--- a/frontend/src/speech.ts
++++ b/frontend/src/speech.ts
+@@ -12,12 +12,14 @@
+ // 语音容器不可用（503、断网）后这段时间内直接用浏览器朗读，不再每句都等它报错。
+ let ttsDownUntil = 0;
+ 
+-// 整个页面共用一个 audio 元素：iPhone 上只有在点击里播放过的元素，之后才能在自动播放里继续出声。
++// 整个页面共用一个主 audio 元素：iPhone 上只有在点击里播放过的元素，之后才能在自动播放里继续出声。
+ const audio = typeof Audio !== "undefined" ? new Audio() : null;
++// 独立的一次性查词发音音频元素：自动播放暂停期间查词朗读不会覆盖主 audio 的暂停进度。
++const transientAudio = typeof Audio !== "undefined" ? new Audio() : null;
+ const silentMp3 =
+   "data:audio/mpeg;base64,//OExAAAAAAAAAAAAFhpbmcAAAAPAAAABQAAATgAMzMzMzMzMzMzMzMzMzMzMzMzM2ZmZmZmZmZmZmZmZmZmZmZmZmZmmZmZmZmZmZmZmZmZmZmZmZmZmZnMzMzMzMzMzMzMzMzMzMzMzMzMzP//////////////////////////AAAAPExBTUUzLjEwMAR4AAAAAAAAAAAVCCQEUCEAAcwAAAE4P2jxnwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//MUxAAAAANIAAAAAExBTUUzLjEwMFVV//MUxAsAAANIAAAAAFVVVVVVVVVVVVVV//MUxBYAAANIAAAAAFVVVVVVVVVVVVVV//MUxCEAAANIAAAAAFVVVVVVVVVVVVVV//MUxCwAAANIAAAAAFVVVVVVVVVVVVVV";
+ // 解锁要在用户手势里调 play()。iPhone 上触摸时 pointerdown 不一定算手势，所以 click、touchend 也听；
+-// 某一次没解锁成功（play 被拒）就等下一次手势再试，成功后才移除监听。正在读的时候不动它（那次播放本身就解锁了）。
++// 某一次没解锁成功（play 被拒）就等下一次手势再试，成功后才移除监听。正在读或已暂停续播时不动它。
+ if (audio) {
+   const events = ["pointerdown", "touchend", "click", "keydown"] as const;
+   let unlocked = false;
+@@ -117,23 +119,53 @@
+     });
+ }
+ 
+-// 正在读的这一句；stopSpeaking 调它提前结束。
+-let current: (() => void) | null = null;
+-
+-// speak 读一段文字，读完（或出错、或被 stop 打断）时返回，结果是从开始出声到读完用了几秒（自动播放按它定停顿）。
+-// 最近一次开始朗读的时刻（performance.now），学习计时用它判断人还在不在（自动播放时不用碰屏幕）。
++type SpeechControl = {
++  stop: () => void;
++  pause: () => void;
++  resume: () => void;
++  browser: boolean;
++};
++
++// 正在读的这一句；支持暂停、精确续播与彻底停止。
++let current: SpeechControl | null = null;
++let paused = false;
++
++// 自动学习是否正在进行：学习时长统计用它判断切到后台页签时是否继续计时。
++let autoPlaying = false;
++export function setAutoPlaying(on: boolean) {
++  autoPlaying = on;
++}
++export function isAutoPlaying() {
++  return autoPlaying;
++}
++
++// speak 读一段文字，读完（或出错、或被 stop 打断）时返回实际出声的秒数（已扣除中间暂停的时间，自动播放按它定停顿）。
++// 最近一次开始或恢复朗读的时刻（performance.now），学习计时用它判断人还在不在（自动播放时不用碰屏幕）。
+ export let lastSpokenAt = 0;
+ 
+ export function speak(text: string, lang: string, rate = 1): Promise<number> {
+   if (!text) return Promise.resolve(0);
+   lastSpokenAt = performance.now();
+-  current?.();
++  paused = false;
++  current?.stop();
+   const voice = ttsVoice[lang];
+-  const spoken = voice && audio && Date.now() >= ttsDownUntil ? speakTts(text, voice, lang, rate) : speakBrowser(text, lang, rate);
+-  return spoken.then((start) => (start ? (performance.now() - start) / 1000 : 0));
+-}
+-
+-// 下面两个函数在读完时返回开始出声的时刻（performance.now），没出声时返回 0。
++  return voice && audio && Date.now() >= ttsDownUntil ? speakTts(text, voice, lang, rate) : speakBrowser(text, lang, rate);
++}
++
++export function pauseSpeaking() {
++  if (paused) return;
++  paused = true;
++  current?.pause();
++}
++
++export function resumeSpeaking() {
++  if (!paused) return;
++  paused = false;
++  lastSpokenAt = performance.now();
++  current?.resume();
++}
++
++// 下面两个函数在读完时返回实际出声秒数，没出声或被彻底打断时返回 0。
+ 
+ function speakTts(text: string, voice: string, lang: string, rate: number): Promise<number> {
+   return new Promise((resolve) => {
+@@ -141,8 +173,12 @@
+     const ctrl = new AbortController();
+     let url = "";
+     let done = false;
+-    let start = 0;
+     let fetching = true;
++    let readyToPlay = false;
++    let started = false;
++    let isPaused = false;
++    let activeStart = 0;
++    let elapsedMs = 0;
+ 
+     abortPrefetch();
+     activeFetches++;
+@@ -156,28 +192,70 @@
+       if (activeFetches === 0) pumpPrefetch();
+     };
+ 
+-    const finish = () => {
++    const finish = (aborted = false) => {
+       if (done) return;
++      if (!aborted && started && !isPaused && activeStart > 0) {
++        elapsedMs += Math.max(0, performance.now() - activeStart);
++      }
+       done = true;
+       endFetch();
+       ctrl.abort();
+       audio!.onended = audio!.onerror = null;
+       audio!.pause();
+       if (url) URL.revokeObjectURL(url);
+-      if (current === finish) current = null;
+-      resolve(start);
+-    };
+-    current = finish;
++      if (current === control) current = null;
++      resolve(aborted ? 0 : elapsedMs / 1000);
++    };
++
+     // 合成失败就用浏览器把这一句读完，不让自动播放卡住。
+     const fallback = () => {
+       if (done) return;
+       done = true;
+       endFetch();
++      ctrl.abort();
+       audio!.onended = audio!.onerror = null;
+       if (url) URL.revokeObjectURL(url);
+-      if (current === finish) current = null;
++      if (current === control) current = null;
+       speakBrowser(text, lang, rate).then(resolve);
+     };
++
++    const startPlayback = () => {
++      if (done || isPaused || !readyToPlay) return;
++      started = true;
++      activeStart = performance.now();
++      lastSpokenAt = activeStart;
++      audio!
++        .play()
++        .catch((err) => {
++          if (done || isPaused) return;
++          if (err?.name === "NotAllowedError") finish(true);
++          else {
++            ttsDownUntil = Date.now() + 60_000;
++            fallback();
++          }
++        });
++    };
++
++    const control: SpeechControl = {
++      browser: false,
++      stop: () => finish(true),
++      pause: () => {
++        if (done || isPaused) return;
++        isPaused = true;
++        if (started && !audio!.paused) {
++          if (activeStart > 0) elapsedMs += Math.max(0, performance.now() - activeStart);
++          activeStart = 0;
++          audio!.pause();
++        }
++      },
++      resume: () => {
++        if (done || !isPaused) return;
++        isPaused = false;
++        if (readyToPlay) startPlayback();
++      },
++    };
++    current = control;
++
+     // 先用 fetch 取音频，能看出是语音容器不可用（503）还是只有这一句不行（502 等）；音频本身走浏览器缓存。
+     fetch(reqUrl, { signal: ctrl.signal })
+       .then(async (res) => {
+@@ -192,16 +270,20 @@
+         url = URL.createObjectURL(blob);
+         audio!.src = url;
+         audio!.playbackRate = rate;
+-        audio!.onended = finish;
++        audio!.onended = () => finish(false);
+         audio!.onerror = fallback;
+-        start = performance.now();
+-        await audio!.play();
++        readyToPlay = true;
++        if (paused || isPaused) {
++          isPaused = true;
++          return;
++        }
++        startPlayback();
+       })
+       .catch((err) => {
+         if (done) return;
+         endFetch();
+         // 浏览器不让自动出声（还没点过页面）时就当这句读完了；断网等其他错误退回浏览器朗读。
+-        if (err?.name === "NotAllowedError") finish();
++        if (err?.name === "NotAllowedError") finish(true);
+         else {
+           ttsDownUntil = Date.now() + 60_000;
+           fallback();
+@@ -210,23 +292,131 @@
+   });
+ }
+ 
+-// 有的浏览器不触发 onend，按字数估一个超时兜底。
++// 有的浏览器不触发 onend，按字数估一个超时兜底；支持暂停与恢复。
+ function speakBrowser(text: string, lang: string, rate: number): Promise<number> {
+   if (!canBrowserSpeak) return Promise.resolve(0);
+   return new Promise((resolve) => {
+     const u = new SpeechSynthesisUtterance(text);
+-    const start = performance.now();
+-    const timer = setTimeout(() => resolve(start), (1500 + 160 * text.length) / rate);
++    let done = false;
++    let isPaused = false;
++    let remainingMs = (1500 + 160 * text.length) / rate;
++    let activeStart = performance.now();
++    let elapsedMs = 0;
++    let timer = 0;
++
++    const finish = (aborted = false) => {
++      if (done) return;
++      if (!aborted && !isPaused && activeStart > 0) {
++        elapsedMs += Math.max(0, performance.now() - activeStart);
++      }
++      done = true;
++      clearTimeout(timer);
++      u.onend = u.onerror = null;
++      if (current === control) current = null;
++      resolve(aborted ? 0 : elapsedMs / 1000);
++    };
++
++    const armTimer = () => {
++      clearTimeout(timer);
++      timer = window.setTimeout(() => finish(false), Math.max(50, remainingMs));
++    };
++
++    const control: SpeechControl = {
++      browser: true,
++      stop: () => {
++        finish(true);
++        speechSynthesis.cancel();
++      },
++      pause: () => {
++        if (done || isPaused) return;
++        isPaused = true;
++        clearTimeout(timer);
++        const delta = Math.max(0, performance.now() - activeStart);
++        elapsedMs += delta;
++        remainingMs = Math.max(50, remainingMs - delta);
++        activeStart = 0;
++        speechSynthesis.pause();
++      },
++      resume: () => {
++        if (done || !isPaused) return;
++        isPaused = false;
++        activeStart = performance.now();
++        lastSpokenAt = activeStart;
++        armTimer();
++        speechSynthesis.resume();
++      },
++    };
++    current = control;
++
+     u.lang = lang;
+     u.rate = rate;
+     const voice = pickVoice(lang);
+     if (voice) u.voice = voice;
+-    u.onend = u.onerror = () => {
+-      clearTimeout(timer);
+-      resolve(start);
+-    };
++    u.onend = u.onerror = () => finish(false);
++    armTimer();
+     speechSynthesis.speak(u);
++    if (paused) control.pause();
+   });
++}
++
++// 查词弹窗等一次性朗读：使用独立音频通道，避免覆盖主播放器已暂停的音频进度。
++let transientStop: (() => void) | null = null;
++export function speakTransient(text: string, lang: string, rate = 1) {
++  if (!text) return;
++  lastSpokenAt = performance.now();
++  transientStop?.();
++  const voice = ttsVoice[lang];
++  if (voice && transientAudio && Date.now() >= ttsDownUntil) {
++    const reqUrl = ttsUrl(text, voice);
++    const ctrl = new AbortController();
++    let url = "";
++    let done = false;
++    const stop = () => {
++      if (done) return;
++      done = true;
++      ctrl.abort();
++      transientAudio.onended = transientAudio.onerror = null;
++      transientAudio.pause();
++      if (url) URL.revokeObjectURL(url);
++      if (transientStop === stop) transientStop = null;
++    };
++    transientStop = stop;
++    fetch(reqUrl, { signal: ctrl.signal })
++      .then(async (res) => {
++        if (!res.ok) {
++          if (res.status === 503) ttsDownUntil = Date.now() + 60_000;
++          throw new Error("tts failed");
++        }
++        const blob = await res.blob();
++        prefetched.add(reqUrl);
++        if (done) return;
++        url = URL.createObjectURL(blob);
++        transientAudio.src = url;
++        transientAudio.playbackRate = rate;
++        transientAudio.onended = transientAudio.onerror = stop;
++        await transientAudio.play();
++      })
++      .catch(() => {
++        stop();
++        if (canBrowserSpeak && !current?.browser) {
++          const u = new SpeechSynthesisUtterance(text);
++          u.lang = lang;
++          u.rate = rate;
++          const v = pickVoice(lang);
++          if (v) u.voice = v;
++          speechSynthesis.speak(u);
++        }
++      });
++    return;
++  }
++  if (canBrowserSpeak && !current?.browser) {
++    const u = new SpeechSynthesisUtterance(text);
++    u.lang = lang;
++    u.rate = rate;
++    const v = pickVoice(lang);
++    if (v) u.voice = v;
++    speechSynthesis.speak(u);
++  }
+ }
+ 
+ // prefetch 把接下来要读的句子放进低优先级串行预取队列，不抢占当前播放。
+@@ -274,7 +464,9 @@
+ }
+ 
+ export function stopSpeaking() {
+-  current?.();
++  paused = false;
++  transientStop?.();
++  current?.stop();
+   if (canBrowserSpeak) speechSynthesis.cancel();
+ }
+ 
+diff --git a/frontend/src/components/Player.tsx b/frontend/src/components/Player.tsx
+--- a/frontend/src/components/Player.tsx
++++ b/frontend/src/components/Player.tsx
+@@ -1,7 +1,20 @@
+ import { useEffect, useRef, useState } from "react";
+ import { flushSync } from "react-dom";
+ import type { Settings, Word } from "../api";
+-import { canSpeak, clearPrefetch, keepAudioAwake, onSpeechLoading, plainZhAll, prefetchSpeech, speak, stopSpeaking, wait } from "../speech";
++import {
++  canSpeak,
++  clearPrefetch,
++  keepAudioAwake,
++  onSpeechLoading,
++  pauseSpeaking,
++  plainZhAll,
++  prefetchSpeech,
++  resumeSpeaking,
++  setAutoPlaying,
++  speak,
++  stopSpeaking,
++  wait,
++} from "../speech";
+ import ExitButton from "./ExitButton";
+ import Icon from "./Icon";
+ import { useImmersive } from "./Nav";
+@@ -43,7 +56,7 @@
+ 
+ // 学习卡片的播放器，卡片撑满播放器的高度。手动模式像翻卡片：卡片跟着手指左右拖、方向键或按钮翻页，每进一页读一遍英文；
+ // 自动模式按“中文一遍 → 英文读几遍 → 停顿”一页页往下放（单词默认读两遍英文，例句三遍，第二遍拼读：一个词一个词地读），
+-// 屏幕保持常亮，切到后台、点例句里的词查词时暂停。
++// 屏幕保持常亮，切换浏览器页签不中断自动播放；暂停或点例句里的词查词时保留精确进度，再次点击自动播放从暂停处继续。
+ // 英文每遍之间的停顿默认和刚读完的英文一样长（乘以设置里的倍数），也可以在设置里改成固定秒数；翻到下一页前的停顿和它一样长。
+ // 翻页、自动播放、再读一遍、翻页时朗读的开关都是卡片底部的图标按钮；最后一页下面多一个“学完了”。
+ // 播放器挂着时是专注模式：导航收起，卡片铺满屏幕，左上角 × 退出。
+@@ -56,7 +69,10 @@
+   const [readOnEnter, setReadOnEnter] = useState(() => localStorage.getItem("vocab.readOnEnter") === "1");
+   const [landscape, setLandscape] = useState(false);
+   const [loadingSpeech, setLoadingSpeech] = useState(false);
+-  const run = useRef(0); // 每次翻页或停止都加 1，正在进行的朗读看到编号变了就停下
++  const run = useRef(0); // 每次翻页或彻底停止都加 1，正在进行的朗读看到编号变了就停下
++  const pausedRef = useRef(false); // 自动播放是否处于暂停挂起态（保留当前页精确断点）
++  const autoActiveRef = useRef(false); // 当前页是否有运行中或已暂停的自动播放协程
++  const pauseWaiters = useRef<Set<() => void>>(new Set());
+   const stage = useRef<HTMLDivElement>(null);
+   const drag = useRef<{ x: number; t: number; dx: number; id: number; moved: boolean } | null>(null);
+   // 转了 90° 时，卡片的左右是屏幕的上下：拖动按屏幕的纵坐标算（往下拖是卡片往右）。
+@@ -64,6 +80,53 @@
+   const sliding = useRef(0); // 换页动画的定时器，动画进行中为非 0；这时候再翻页或拖动先不理
+   const page = pages[pos];
+   const last = pos === pages.length - 1;
++
++  const notifyWaiters = () => {
++    for (const fn of [...pauseWaiters.current]) fn();
++  };
++
++  // 可暂停的等待器：暂停时冻结剩余毫秒数，恢复时只补完剩余时间；若被彻底停止（run 编号变更）立即退出。
++  function waitPausable(ms: number, id: number): Promise<void> {
++    if (ms <= 0 || run.current !== id) return Promise.resolve();
++    return new Promise((resolve) => {
++      let remaining = ms;
++      let timer = 0;
++      let startedAt = 0;
++      let done = false;
++
++      const finish = () => {
++        if (done) return;
++        done = true;
++        clearTimeout(timer);
++        pauseWaiters.current.delete(onStateChange);
++        resolve();
++      };
++      const arm = () => {
++        startedAt = performance.now();
++        timer = window.setTimeout(finish, remaining);
++      };
++      const onStateChange = () => {
++        if (done) return;
++        if (run.current !== id) {
++          finish();
++          return;
++        }
++        if (pausedRef.current) {
++          if (timer) {
++            clearTimeout(timer);
++            timer = 0;
++            remaining = Math.max(0, remaining - (performance.now() - startedAt));
++          }
++        } else if (!timer) {
++          if (remaining <= 0) finish();
++          else arm();
++        }
++      };
++
++      pauseWaiters.current.add(onStateChange);
++      if (!pausedRef.current) arm();
++    });
++  }
+ 
+   const go = (next: number) => {
+     if (next < 0) return;
+@@ -91,11 +154,15 @@
+     };
+     if (sliding.current) return;
+     const el = stage.current;
+-    if (!el || reduced()) {
++    // 后台页签跳过滑页过渡，避免切页动画定时器受限影响自动学习节奏。
++    if (!el || reduced() || document.hidden) {
+       setStage("", "");
+       return commit();
+     }
+     run.current++;
++    pausedRef.current = false;
++    autoActiveRef.current = false;
++    notifyWaiters();
+     stopSpeaking();
+     const w = el.offsetWidth;
+     // 往后翻：旧卡片往左滑出，新卡片从右边进来；往前翻反过来。
+@@ -112,14 +179,36 @@
+     }, motion.out);
+   }
+ 
++  // 暂停自动播放：保留当前音频毫秒位置与停顿断点，再次点自动播放时原位继续。
++  const pauseAuto = () => {
++    if (!auto) return;
++    pausedRef.current = true;
++    pauseSpeaking();
++    notifyWaiters();
++    setAuto(false);
++  };
++
++  // 彻底停止：清空断点与当前朗读（翻页、退出、学完或点重播当前卡片时调用）。
+   const stop = () => {
+     run.current++;
++    pausedRef.current = false;
++    autoActiveRef.current = false;
++    notifyWaiters();
+     setAuto(false);
+     stopSpeaking();
+   };
+-  // 开始自动播放要在点击里调（iPhone 只允许在点击里打开 Web Audio），保持蓝牙音频通道的声音也在这里打开。
++
++  // 开始或恢复自动播放要在点击里调（iPhone 只允许在点击里打开 Web Audio），保持蓝牙音频通道的声音也在这里打开。
+   const play = () => {
+     keepAudioAwake(true);
++    if (autoActiveRef.current && pausedRef.current) {
++      pausedRef.current = false;
++      resumeSpeaking();
++      notifyWaiters();
++      setAuto(true);
++      return;
++    }
++    pausedRef.current = false;
+     setAuto(true);
+   };
+ 
+@@ -136,16 +225,16 @@
+       prefetchSpeech(en, accent);
+       await zhPromise;
+       if (run.current !== id) return 0;
+-      await wait(zhGap);
++      await waitPausable(zhGap, id);
+     }
+     let spoken = 0; // 最近一遍正常读的时长，停顿按它算
+     for (let i = 0; i < repeat && run.current === id; i++) {
+-      if (i > 0) await wait(pauseAfter(spoken));
++      if (i > 0) await waitPausable(pauseAfter(spoken), id);
+       if (run.current !== id) break;
+       if (spell && i === 1) {
+         for (const [k, w] of tokensOf(en).entries()) {
+           if (run.current !== id) break;
+-          if (k > 0) await wait(spellGap);
++          if (k > 0) await waitPausable(spellGap, id);
+           if (run.current === id) await speak(w, accent, rate);
+         }
+       } else spoken = await speak(en, accent, rate);
+@@ -153,16 +242,28 @@
+     return pauseAfter(spoken);
+   }
+ 
+-  // 进入新的一页：手动模式读一遍英文；自动模式读完、停顿后翻到下一页。
+-  // 只在真的换了页时才“进页读一遍”：点暂停（auto 变成 false）不算换页，不再重读这一句。
++  // 进入新的一页：手动模式按开关读一遍英文；自动模式读完、停顿后翻到下一页。
++  // 暂停与继续（同一页内 auto 切换）不重置当前页播放协程，从断点无缝续播。
+   const shownPos = useRef(-1);
+   useEffect(() => {
+-    const id = ++run.current;
+     const entered = shownPos.current !== pos;
+     shownPos.current = pos;
+-    clearPrefetch();
+-    stopSpeaking();
++
++    if (entered) {
++      run.current++;
++      pausedRef.current = false;
++      autoActiveRef.current = false;
++      notifyWaiters();
++      clearPrefetch();
++      stopSpeaking();
++    }
++
+     if (auto) {
++      if (autoActiveRef.current) return;
++      const id = ++run.current;
++      autoActiveRef.current = true;
++      clearPrefetch();
++      stopSpeaking();
+       const isEx = page.example >= 0;
+       const spell = isEx && settings.spellOut;
+       // 先启动当前页朗读，再把拼读单词和下一页放进低优先级后台预取队列（等当前音频拿到后才依次预取）。
+@@ -170,7 +271,7 @@
+         const pause = await read(id, isEx ? settings.sentRepeat : settings.wordRepeat, settings.autoZh, spell);
+         if (run.current !== id) return;
+         // 翻页动画也算在停顿里，翻到下一页前停的和每遍之间一样长。
+-        await wait(Math.max(0, pause - (reduced() ? 0 : motion.out)));
++        await waitPausable(Math.max(0, pause - (reduced() || document.hidden ? 0 : motion.out)), id);
+         if (run.current === id) go(pos + 1);
+       })();
+       if (spell) for (const w of tokensOf(enOf(page))) prefetchSpeech(w, settings.accent);
+@@ -179,6 +280,9 @@
+         prefetchSpeech(enOf(pages[pos + 1]), settings.accent);
+       }
+     } else {
++      // 暂停态保留当前页朗读与停顿断点，不打断。
++      if (pausedRef.current) return;
++      const id = run.current;
+       if (readOnEnter && entered) {
+         wait(readDelay).then(() => {
+           if (run.current === id) read(id, 1, false);
+@@ -188,27 +292,51 @@
+         prefetchSpeech(enOf(pages[pos + 1]), settings.accent);
+       }
+     }
+-    return () => {
+-      run.current++;
+-    };
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [pos, auto]);
+ 
+-  // 自动播放时保持屏幕常亮、保持蓝牙音频通道不断（见 speech.ts 的 keepAudioAwake）；切到后台（锁屏、切应用）就停下，回来再点播放。
++  // 自动播放时保持屏幕常亮、保持蓝牙音频通道不断（见 speech.ts 的 keepAudioAwake）；
++  // 切换浏览器页签不中断自动播放，切回前台时重新申请屏幕常亮锁。
+   useEffect(() => {
++    setAutoPlaying(auto);
+     if (!auto) return;
+     keepAudioAwake(true);
+     let lock: WakeLockSentinel | undefined;
+-    navigator.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => {});
+-    const onHide = () => document.hidden && stop();
+-    document.addEventListener("visibilitychange", onHide);
++    const requestLock = () => {
++      if (document.hidden) return;
++      navigator.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => {});
++    };
++    requestLock();
++    const onVisible = () => {
++      if (!document.hidden) requestLock();
++    };
++    document.addEventListener("visibilitychange", onVisible);
+     return () => {
++      setAutoPlaying(false);
+       keepAudioAwake(false);
+       lock?.release().catch(() => {});
+-      document.removeEventListener("visibilitychange", onHide);
++      document.removeEventListener("visibilitychange", onVisible);
+     };
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [auto]);
++
++  // 系统媒体控件（切页签时可通过浏览器/系统媒体键暂停与续播）。
++  useEffect(() => {
++    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
++    try {
++      navigator.mediaSession.setActionHandler("play", play);
++      navigator.mediaSession.setActionHandler("pause", pauseAuto);
++    } catch {
++      // 浏览器不支持时忽略
++    }
++    return () => {
++      try {
++        navigator.mediaSession.setActionHandler("play", null);
++        navigator.mediaSession.setActionHandler("pause", null);
++      } catch {
++        // 忽略
++      }
++    };
++  });
+ 
+   useEffect(() => {
+     const onKey = (e: KeyboardEvent) => {
+@@ -217,7 +345,7 @@
+       else if (e.key === "ArrowLeft") go(pos - 1);
+       else if (e.key === " ") {
+         e.preventDefault();
+-        if (auto) stop();
++        if (auto) pauseAuto();
+         else play();
+       }
+     };
+@@ -231,6 +359,11 @@
+     () => () => {
+       clearTimeout(sliding.current);
+       run.current++;
++      pausedRef.current = false;
++      autoActiveRef.current = false;
++      notifyWaiters();
++      setAutoPlaying(false);
++      keepAudioAwake(false);
+       clearPrefetch();
+       stopSpeaking();
+     },
+@@ -262,8 +395,8 @@
+     if (!d || d.id !== e.pointerId) return;
+     drag.current = null;
+     if (!d.moved) {
+-      // 轻点卡片不朗读（再读一遍用底部按钮）；点在例句的词上是查词，自动播放中就先暂停。
+-      if (e.type === "pointerup" && auto && (e.target as HTMLElement).closest("[data-w]")) stop();
++      // 轻点卡片不朗读（再读一遍用底部按钮）；点在例句的词上是查词，自动播放中就先暂停（保留断点）。
++      if (e.type === "pointerup" && auto && (e.target as HTMLElement).closest("[data-w]")) pauseAuto();
+       return;
+     }
+     const fast = Math.abs(d.dx) / Math.max(1, e.timeStamp - d.t) > 0.5 && Math.abs(d.dx) > 30;
+@@ -289,7 +422,7 @@
+         <Icon name="prev" />
+       </button>
+       {auto ? (
+-        <button type="button" className={`${styles.icon} ${styles.main} ${loadingSpeech ? styles.loading : ""}`} onClick={stop} aria-label="暂停" title={loadingSpeech ? "语音准备中…" : "暂停"}>
++        <button type="button" className={`${styles.icon} ${styles.main} ${loadingSpeech ? styles.loading : ""}`} onClick={pauseAuto} aria-label="暂停" title={loadingSpeech ? "语音准备中…" : "暂停"}>
+           <Icon name="pause" />
+         </button>
+       ) : (
+@@ -302,6 +435,7 @@
+           type="button"
+           className={`${styles.icon} ${loadingSpeech ? styles.loading : ""}`}
+           onClick={() => {
++            stop();
+             clearPrefetch();
+             read(++run.current, 1, true);
+           }}
+@@ -376,4 +510,3 @@
+     </div>
+   );
+ }
+-

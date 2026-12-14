@@ -77,8 +77,8 @@ export default function Quiz({ words, mode, grading, examples, settings, onAnswe
 
   const word = words[i];
   const list: Mode[] = mode === "mix" ? ["listen", "look"] : Array.isArray(mode) ? mode : [mode];
-  // 例句：从前几条里轮着取，填词类的题优先取含目标词的那条。
-  const pool = word ? word.ex.slice(0, examples) : [];
+  // 例句：从前几条里轮着取，填词类的题优先取含目标词的那条；学习设置为 0 条例句时，测试仍从词库例句正常出题。
+  const pool = word ? (examples > 0 ? word.ex.slice(0, examples) : word.ex) : [];
   const hasTarget = (e: (typeof pool)[number]) => tokens(e.en).some((t) => word.forms.includes(t.toLowerCase()));
   const start = pool.length ? i % pool.length : 0;
   const ex = pool.length ? ([...pool.slice(start), ...pool.slice(0, start)].find(hasTarget) ?? pool[start]) : undefined;

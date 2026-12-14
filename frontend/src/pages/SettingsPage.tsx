@@ -175,7 +175,7 @@ export default function SettingsPage() {
             {/* 随机顺序的“第几个”没有意义，不显示。 */}
             {s.order !== "random" && <Row label="从第几个词开始">{num("startN", 0, 99999, "不填")}</Row>}
             <Row label="每个词最多显示几条例句">
-              <Select value={s.examples} onChange={(v) => set("examples", v)} options={[2, 3, 4, 5].map((n) => [n, `${n} 条`])} />
+              <Select value={s.examples} onChange={(v) => set("examples", v)} options={[0, 1, 2, 3, 4, 5].map((n) => [n, n === 0 ? "0 条（不学例句）" : `${n} 条`])} />
             </Row>
           </Group>
 

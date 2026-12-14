@@ -12,12 +12,14 @@ const ttsVoice: Record<string, string> = { "en-US": "af_heart", "en-GB": "bf_emm
 // 语音容器不可用（503、断网）后这段时间内直接用浏览器朗读，不再每句都等它报错。
 let ttsDownUntil = 0;
 
-// 整个页面共用一个 audio 元素：iPhone 上只有在点击里播放过的元素，之后才能在自动播放里继续出声。
+// 整个页面共用一个主 audio 元素：iPhone 上只有在点击里播放过的元素，之后才能在自动播放里继续出声。
 const audio = typeof Audio !== "undefined" ? new Audio() : null;
+// 独立的一次性查词发音音频元素：自动播放暂停期间查词朗读不会覆盖主 audio 的暂停进度。
+const transientAudio = typeof Audio !== "undefined" ? new Audio() : null;
 const silentMp3 =
   "data:audio/mpeg;base64,//OExAAAAAAAAAAAAFhpbmcAAAAPAAAABQAAATgAMzMzMzMzMzMzMzMzMzMzMzMzM2ZmZmZmZmZmZmZmZmZmZmZmZmZmmZmZmZmZmZmZmZmZmZmZmZmZmZnMzMzMzMzMzMzMzMzMzMzMzMzMzP//////////////////////////AAAAPExBTUUzLjEwMAR4AAAAAAAAAAAVCCQEUCEAAcwAAAE4P2jxnwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//MUxAAAAANIAAAAAExBTUUzLjEwMFVV//MUxAsAAANIAAAAAFVVVVVVVVVVVVVV//MUxBYAAANIAAAAAFVVVVVVVVVVVVVV//MUxCEAAANIAAAAAFVVVVVVVVVVVVVV//MUxCwAAANIAAAAAFVVVVVVVVVVVVVV";
 // 解锁要在用户手势里调 play()。iPhone 上触摸时 pointerdown 不一定算手势，所以 click、touchend 也听；
-// 某一次没解锁成功（play 被拒）就等下一次手势再试，成功后才移除监听。正在读的时候不动它（那次播放本身就解锁了）。
+// 某一次没解锁成功（play 被拒）就等下一次手势再试，成功后才移除监听。正在读或已暂停续播时不动它。
 if (audio) {
   const events = ["pointerdown", "touchend", "click", "keydown"] as const;
   let unlocked = false;
@@ -117,23 +119,53 @@ function pumpPrefetch() {
     });
 }
 
-// 正在读的这一句；stopSpeaking 调它提前结束。
-let current: (() => void) | null = null;
+type SpeechControl = {
+  stop: () => void;
+  pause: () => void;
+  resume: () => void;
+  browser: boolean;
+};
 
-// speak 读一段文字，读完（或出错、或被 stop 打断）时返回，结果是从开始出声到读完用了几秒（自动播放按它定停顿）。
-// 最近一次开始朗读的时刻（performance.now），学习计时用它判断人还在不在（自动播放时不用碰屏幕）。
+// 正在读的这一句；支持暂停、精确续播与彻底停止。
+let current: SpeechControl | null = null;
+let paused = false;
+
+// 自动学习是否正在进行：学习时长统计用它判断切到后台页签时是否继续计时。
+let autoPlaying = false;
+export function setAutoPlaying(on: boolean) {
+  autoPlaying = on;
+}
+export function isAutoPlaying() {
+  return autoPlaying;
+}
+
+// speak 读一段文字，读完（或出错、或被 stop 打断）时返回实际出声的秒数（已扣除中间暂停的时间，自动播放按它定停顿）。
+// 最近一次开始或恢复朗读的时刻（performance.now），学习计时用它判断人还在不在（自动播放时不用碰屏幕）。
 export let lastSpokenAt = 0;
 
 export function speak(text: string, lang: string, rate = 1): Promise<number> {
   if (!text) return Promise.resolve(0);
   lastSpokenAt = performance.now();
-  current?.();
+  paused = false;
+  current?.stop();
   const voice = ttsVoice[lang];
-  const spoken = voice && audio && Date.now() >= ttsDownUntil ? speakTts(text, voice, lang, rate) : speakBrowser(text, lang, rate);
-  return spoken.then((start) => (start ? (performance.now() - start) / 1000 : 0));
+  return voice && audio && Date.now() >= ttsDownUntil ? speakTts(text, voice, lang, rate) : speakBrowser(text, lang, rate);
 }
 
-// 下面两个函数在读完时返回开始出声的时刻（performance.now），没出声时返回 0。
+export function pauseSpeaking() {
+  if (paused) return;
+  paused = true;
+  current?.pause();
+}
+
+export function resumeSpeaking() {
+  if (!paused) return;
+  paused = false;
+  lastSpokenAt = performance.now();
+  current?.resume();
+}
+
+// 下面两个函数在读完时返回实际出声秒数，没出声或被彻底打断时返回 0。
 
 function speakTts(text: string, voice: string, lang: string, rate: number): Promise<number> {
   return new Promise((resolve) => {
@@ -141,8 +173,12 @@ function speakTts(text: string, voice: string, lang: string, rate: number): Prom
     const ctrl = new AbortController();
     let url = "";
     let done = false;
-    let start = 0;
     let fetching = true;
+    let readyToPlay = false;
+    let started = false;
+    let isPaused = false;
+    let activeStart = 0;
+    let elapsedMs = 0;
 
     abortPrefetch();
     activeFetches++;
@@ -156,28 +192,70 @@ function speakTts(text: string, voice: string, lang: string, rate: number): Prom
       if (activeFetches === 0) pumpPrefetch();
     };
 
-    const finish = () => {
+    const finish = (aborted = false) => {
       if (done) return;
+      if (!aborted && started && !isPaused && activeStart > 0) {
+        elapsedMs += Math.max(0, performance.now() - activeStart);
+      }
       done = true;
       endFetch();
       ctrl.abort();
       audio!.onended = audio!.onerror = null;
       audio!.pause();
       if (url) URL.revokeObjectURL(url);
-      if (current === finish) current = null;
-      resolve(start);
+      if (current === control) current = null;
+      resolve(aborted ? 0 : elapsedMs / 1000);
     };
-    current = finish;
+
     // 合成失败就用浏览器把这一句读完，不让自动播放卡住。
     const fallback = () => {
       if (done) return;
       done = true;
       endFetch();
+      ctrl.abort();
       audio!.onended = audio!.onerror = null;
       if (url) URL.revokeObjectURL(url);
-      if (current === finish) current = null;
+      if (current === control) current = null;
       speakBrowser(text, lang, rate).then(resolve);
     };
+
+    const startPlayback = () => {
+      if (done || isPaused || !readyToPlay) return;
+      started = true;
+      activeStart = performance.now();
+      lastSpokenAt = activeStart;
+      audio!
+        .play()
+        .catch((err) => {
+          if (done || isPaused) return;
+          if (err?.name === "NotAllowedError") finish(true);
+          else {
+            ttsDownUntil = Date.now() + 60_000;
+            fallback();
+          }
+        });
+    };
+
+    const control: SpeechControl = {
+      browser: false,
+      stop: () => finish(true),
+      pause: () => {
+        if (done || isPaused) return;
+        isPaused = true;
+        if (started && !audio!.paused) {
+          if (activeStart > 0) elapsedMs += Math.max(0, performance.now() - activeStart);
+          activeStart = 0;
+          audio!.pause();
+        }
+      },
+      resume: () => {
+        if (done || !isPaused) return;
+        isPaused = false;
+        if (readyToPlay) startPlayback();
+      },
+    };
+    current = control;
+
     // 先用 fetch 取音频，能看出是语音容器不可用（503）还是只有这一句不行（502 等）；音频本身走浏览器缓存。
     fetch(reqUrl, { signal: ctrl.signal })
       .then(async (res) => {
@@ -192,16 +270,20 @@ function speakTts(text: string, voice: string, lang: string, rate: number): Prom
         url = URL.createObjectURL(blob);
         audio!.src = url;
         audio!.playbackRate = rate;
-        audio!.onended = finish;
+        audio!.onended = () => finish(false);
         audio!.onerror = fallback;
-        start = performance.now();
-        await audio!.play();
+        readyToPlay = true;
+        if (paused || isPaused) {
+          isPaused = true;
+          return;
+        }
+        startPlayback();
       })
       .catch((err) => {
         if (done) return;
         endFetch();
         // 浏览器不让自动出声（还没点过页面）时就当这句读完了；断网等其他错误退回浏览器朗读。
-        if (err?.name === "NotAllowedError") finish();
+        if (err?.name === "NotAllowedError") finish(true);
         else {
           ttsDownUntil = Date.now() + 60_000;
           fallback();
@@ -210,23 +292,131 @@ function speakTts(text: string, voice: string, lang: string, rate: number): Prom
   });
 }
 
-// 有的浏览器不触发 onend，按字数估一个超时兜底。
+// 有的浏览器不触发 onend，按字数估一个超时兜底；支持暂停与恢复。
 function speakBrowser(text: string, lang: string, rate: number): Promise<number> {
   if (!canBrowserSpeak) return Promise.resolve(0);
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
-    const start = performance.now();
-    const timer = setTimeout(() => resolve(start), (1500 + 160 * text.length) / rate);
+    let done = false;
+    let isPaused = false;
+    let remainingMs = (1500 + 160 * text.length) / rate;
+    let activeStart = performance.now();
+    let elapsedMs = 0;
+    let timer = 0;
+
+    const finish = (aborted = false) => {
+      if (done) return;
+      if (!aborted && !isPaused && activeStart > 0) {
+        elapsedMs += Math.max(0, performance.now() - activeStart);
+      }
+      done = true;
+      clearTimeout(timer);
+      u.onend = u.onerror = null;
+      if (current === control) current = null;
+      resolve(aborted ? 0 : elapsedMs / 1000);
+    };
+
+    const armTimer = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => finish(false), Math.max(50, remainingMs));
+    };
+
+    const control: SpeechControl = {
+      browser: true,
+      stop: () => {
+        finish(true);
+        speechSynthesis.cancel();
+      },
+      pause: () => {
+        if (done || isPaused) return;
+        isPaused = true;
+        clearTimeout(timer);
+        const delta = Math.max(0, performance.now() - activeStart);
+        elapsedMs += delta;
+        remainingMs = Math.max(50, remainingMs - delta);
+        activeStart = 0;
+        speechSynthesis.pause();
+      },
+      resume: () => {
+        if (done || !isPaused) return;
+        isPaused = false;
+        activeStart = performance.now();
+        lastSpokenAt = activeStart;
+        armTimer();
+        speechSynthesis.resume();
+      },
+    };
+    current = control;
+
     u.lang = lang;
     u.rate = rate;
     const voice = pickVoice(lang);
     if (voice) u.voice = voice;
-    u.onend = u.onerror = () => {
-      clearTimeout(timer);
-      resolve(start);
-    };
+    u.onend = u.onerror = () => finish(false);
+    armTimer();
     speechSynthesis.speak(u);
+    if (paused) control.pause();
   });
+}
+
+// 查词弹窗等一次性朗读：使用独立音频通道，避免覆盖主播放器已暂停的音频进度。
+let transientStop: (() => void) | null = null;
+export function speakTransient(text: string, lang: string, rate = 1) {
+  if (!text) return;
+  lastSpokenAt = performance.now();
+  transientStop?.();
+  const voice = ttsVoice[lang];
+  if (voice && transientAudio && Date.now() >= ttsDownUntil) {
+    const reqUrl = ttsUrl(text, voice);
+    const ctrl = new AbortController();
+    let url = "";
+    let done = false;
+    const stop = () => {
+      if (done) return;
+      done = true;
+      ctrl.abort();
+      transientAudio.onended = transientAudio.onerror = null;
+      transientAudio.pause();
+      if (url) URL.revokeObjectURL(url);
+      if (transientStop === stop) transientStop = null;
+    };
+    transientStop = stop;
+    fetch(reqUrl, { signal: ctrl.signal })
+      .then(async (res) => {
+        if (!res.ok) {
+          if (res.status === 503) ttsDownUntil = Date.now() + 60_000;
+          throw new Error("tts failed");
+        }
+        const blob = await res.blob();
+        prefetched.add(reqUrl);
+        if (done) return;
+        url = URL.createObjectURL(blob);
+        transientAudio.src = url;
+        transientAudio.playbackRate = rate;
+        transientAudio.onended = transientAudio.onerror = stop;
+        await transientAudio.play();
+      })
+      .catch(() => {
+        stop();
+        if (canBrowserSpeak && !current?.browser) {
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = lang;
+          u.rate = rate;
+          const v = pickVoice(lang);
+          if (v) u.voice = v;
+          speechSynthesis.speak(u);
+        }
+      });
+    return;
+  }
+  if (canBrowserSpeak && !current?.browser) {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang;
+    u.rate = rate;
+    const v = pickVoice(lang);
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  }
 }
 
 // prefetch 把接下来要读的句子放进低优先级串行预取队列，不抢占当前播放。
@@ -274,7 +464,9 @@ export function keepAudioAwake(on: boolean) {
 }
 
 export function stopSpeaking() {
-  current?.();
+  paused = false;
+  transientStop?.();
+  current?.stop();
   if (canBrowserSpeak) speechSynthesis.cancel();
 }
 

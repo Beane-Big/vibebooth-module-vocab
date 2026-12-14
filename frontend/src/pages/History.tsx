@@ -52,7 +52,7 @@ export default function History() {
               <Ring value={plan.item.correct} total={plan.item.total} label={`${plan.item.correct}/${plan.item.total}`} sub="计划测试答对" />
               <div className={styles.chips}>
                 <span className={styles.chip}>{plan.item.words.length} 个词</span>
-                <span className={styles.chip}>每个词 {plan.item.examples} 条例句</span>
+                <span className={styles.chip}>{plan.item.examples > 0 ? `每个词 ${plan.item.examples} 条例句` : "不学例句"}</span>
                 {plan.item.finishedAt && <span className={styles.chip}>{date(plan.item.finishedAt)}</span>}
                 {plan.item.studySecs > 0 && <span className={styles.chip}>学习 {durationText(plan.item.studySecs)}</span>}
               </div>
