@@ -100,7 +100,18 @@ function cleanTranslation(tr, pos) {
       .map((x) => x.split(":"))
       .map(([k, v]) => [k, Number(v)]),
   );
-  const short = { v: ["vt", "vi", "v"], n: ["n"], j: ["a", "adj"], r: ["adv", "ad"], i: ["prep"], c: ["conj"], p: ["pron"], u: ["int", "interj"] };
+  const short = {
+    v: ["vt", "vi", "v"],
+    n: ["n"],
+    j: ["a", "adj"],
+    r: ["adv", "ad"],
+    i: ["prep"],
+    c: ["conj"],
+    p: ["pron"],
+    u: ["int", "interj"],
+    m: ["aux", "v.aux", "modal", "num"],
+    d: ["art", "det"],
+  };
   const weight = (tag) => {
     for (const [k, tags] of Object.entries(short)) if (tags.includes(tag)) return share[k] ?? 0;
     return 0;
@@ -119,15 +130,16 @@ function cleanTranslation(tr, pos) {
   const untagged = [];
   for (const raw of tr.split("\\n")) {
     const line = raw.replace(/\\r$/, "").trim();
-    const m = line.match(/^([a-z]+)\.\s*(.*)$/);
+    const m = line.match(/^([a-z]+(?:\.[a-z]+)?)\.\s*(.*)$/);
     if (!m) {
       if (line) untagged.push(line);
       continue;
     }
-    if (m[2].startsWith("[")) domainTag ||= m[1];
+    const normTag = m[1] === "v.aux" || m[1] === "modal" ? "aux" : m[1];
+    if (m[2].startsWith("[")) domainTag ||= normTag;
     else general++;
     const list = senses(m[2]);
-    if (list.length) items.push({ tag: m[1], text: `${m[1]}. ${list.join("、")}`, w: weight(m[1]) });
+    if (list.length) items.push({ tag: normTag, text: `${normTag}. ${list.join("、")}`, w: weight(normTag) });
   }
   const plain = untagged.map(senses).filter((list) => list.length);
   if (!general && domainTag && plain.length) {
