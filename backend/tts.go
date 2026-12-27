@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,7 +19,23 @@ import (
 // 仅放行词库里的词、例句、词典词条及中文释义/翻译，避免任意文本滥用接口；
 // tts 模块未安装或不可用时返回 503，前端自动退回浏览器自带朗读。
 
-var ttsVoices = map[string]bool{"af_heart": false, "bf_emma": false, "zf_001": true}
+var ttsVoices = map[string]bool{
+	"af_heart":         false,
+	"bf_emma":          false,
+	"zf_001":           true,
+	"drama_en_default": false,
+	"drama_en_gb":      false,
+	"drama_en_story":   false,
+	"drama_zh_default": true,
+	"drama_story_zh":   true,
+}
+
+// 当共享 tts 模块在线提供 Drama 3 时，自动将默认音色升级为对应的 Drama 3 音色；不可用时平滑回退到 Kokoro。
+var dramaVoiceUpgrade = map[string]string{
+	"af_heart": "drama_en_default",
+	"bf_emma":  "drama_en_gb",
+	"zf_001":   "drama_zh_default",
+}
 
 const sampleText = "The course comprises ten lessons."
 
@@ -32,6 +49,10 @@ type speaker struct {
 	texts  map[string]bool
 	zh     map[string]bool
 	client *http.Client
+
+	probeMu     sync.Mutex
+	availAt     time.Time
+	availVoices map[string]bool
 }
 
 var wordRe = regexp.MustCompile(`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:st|nd|rd|th)?|[a-z]+(?:['’-][a-z]+)*`)
@@ -123,6 +144,71 @@ func (s *speaker) audioWithPriority(ctx context.Context, voice, text string, pre
 	return data, etag, false, nil
 }
 
+func (s *speaker) availableVoices(ctx context.Context) map[string]bool {
+	s.probeMu.Lock()
+	if s.availVoices != nil && time.Since(s.availAt) < 10*time.Second {
+		out := s.availVoices
+		s.probeMu.Unlock()
+		return out
+	}
+	s.probeMu.Unlock()
+
+	reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, s.url+"/api/tts/ext/v1/voices", nil)
+	found := map[string]bool{}
+	if err == nil {
+		if resp, err := s.client.Do(req); err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				var list []struct {
+					ID string `json:"id"`
+				}
+				if json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&list) == nil {
+					for _, item := range list {
+						if item.ID != "" {
+							found[item.ID] = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	s.probeMu.Lock()
+	s.availVoices = found
+	s.availAt = time.Now()
+	s.probeMu.Unlock()
+	return found
+}
+
+func (s *speaker) resolveVoice(ctx context.Context, requested string) (effective, fallback string) {
+	dramaID, ok := dramaVoiceUpgrade[requested]
+	if !ok {
+		return requested, ""
+	}
+	if s.availableVoices(ctx)[dramaID] {
+		return dramaID, requested
+	}
+	return requested, ""
+}
+
+func formatIsolatedEnglishForDrama(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return s
+	}
+	runes := []rune(s)
+	if runes[0] >= 'a' && runes[0] <= 'z' {
+		runes[0] = runes[0] - 'a' + 'A'
+	}
+	last := runes[len(runes)-1]
+	if last != '.' && last != '!' && last != '?' {
+		runes = append(runes, '.')
+	}
+	return string(runes)
+}
+
 func (s *speaker) register(api *http.ServeMux) {
 	api.HandleFunc("GET /api/vocab/tts", func(w http.ResponseWriter, r *http.Request) {
 		voice := r.URL.Query().Get("voice")
@@ -133,7 +219,19 @@ func (s *speaker) register(api *http.ServeMux) {
 			return
 		}
 		prefetch := r.Header.Get("X-Vocab-Prefetch") == "1"
-		data, etag, notModified, err := s.audioWithPriority(r.Context(), voice, text, prefetch, r.Header.Get("If-None-Match"))
+		ifNoneMatch := r.Header.Get("If-None-Match")
+		effectiveVoice, fallbackVoice := s.resolveVoice(r.Context(), voice)
+		synthText := text
+		if !zh && strings.HasPrefix(effectiveVoice, "drama_") {
+			synthText = formatIsolatedEnglishForDrama(text)
+		}
+		data, etag, notModified, err := s.audioWithPriority(r.Context(), effectiveVoice, synthText, prefetch, ifNoneMatch)
+		if err != nil && fallbackVoice != "" && (errors.Is(err, errTTSDown) || errors.Is(err, errTTSFailed)) {
+			s.probeMu.Lock()
+			s.availAt = time.Time{}
+			s.probeMu.Unlock()
+			data, etag, notModified, err = s.audioWithPriority(r.Context(), fallbackVoice, text, prefetch, ifNoneMatch)
+		}
 		switch {
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			return
